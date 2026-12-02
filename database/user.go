@@ -70,6 +70,7 @@ func (d *GormDatabase) DeleteUserByID(id uint) error {
 	for _, app := range apps {
 		d.DeleteApplicationByID(app.ID)
 	}
+	d.DeleteApplicationMembersByUser(id)
 	clients, _ := d.GetClientsByUser(id)
 	for _, client := range clients {
 		d.DeleteClientByID(client.ID)

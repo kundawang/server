@@ -76,7 +76,7 @@ func (s *PluginSuite) AfterTest(suiteName, testName string) {
 	s.db.Close()
 }
 
-func (s *PluginSuite) Notify(userID uint, msg *model.MessageExternal) {
+func (s *PluginSuite) NotifyApplication(ownerID uint, msg *model.MessageExternal) {
 	s.notified = true
 }
 

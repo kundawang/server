@@ -23,23 +23,27 @@ func (d *GormDatabase) CreateMessage(message *model.Message) error {
 	return d.DB.Create(message).Error
 }
 
-// GetMessagesByUser returns all messages from a user.
+// GetMessagesByUser returns all messages from applications owned by the user
+// or shared with the user through an application membership.
 func (d *GormDatabase) GetMessagesByUser(userID uint) ([]*model.Message, error) {
 	var messages []*model.Message
-	err := d.DB.Joins("JOIN applications ON applications.user_id = ?", userID).
-		Where("messages.application_id = applications.id").Order("messages.id desc").Find(&messages).Error
+	err := d.DB.
+		Where("messages.application_id IN (?)", d.visibleApplicationSubQuery(userID)).
+		Order("messages.id desc").Find(&messages).Error
 	if err == gorm.ErrRecordNotFound {
 		err = nil
 	}
 	return messages, err
 }
 
-// GetMessagesByUserSince returns limited messages from a user.
+// GetMessagesByUserSince returns limited messages from applications owned by
+// the user or shared with the user through an application membership.
 // If since is 0 it will be ignored.
 func (d *GormDatabase) GetMessagesByUserSince(userID uint, limit int, since uint) ([]*model.Message, error) {
 	var messages []*model.Message
-	db := d.DB.Joins("JOIN applications ON applications.user_id = ?", userID).
-		Where("messages.application_id = applications.id").Order("messages.id desc").Limit(limit)
+	db := d.DB.
+		Where("messages.application_id IN (?)", d.visibleApplicationSubQuery(userID)).
+		Order("messages.id desc").Limit(limit)
 	if since != 0 {
 		db = db.Where("messages.id < ?", since)
 	}
@@ -48,6 +52,17 @@ func (d *GormDatabase) GetMessagesByUserSince(userID uint, limit int, since uint
 		err = nil
 	}
 	return messages, err
+}
+
+// visibleApplicationSubQuery returns a subquery selecting the ids of all
+// applications the user can read: applications owned by the user plus
+// applications shared with the user through an application membership.
+func (d *GormDatabase) visibleApplicationSubQuery(userID uint) *gorm.DB {
+	return d.DB.Model(&model.Application{}).Select("id").
+		Where("user_id = ?", userID).
+		Or("id IN (?)",
+			d.DB.Model(&model.ApplicationMember{}).Select("application_id").Where("user_id = ?", userID),
+		)
 }
 
 // GetMessagesByApplication returns all messages from an application.

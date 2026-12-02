@@ -612,7 +612,7 @@ func bootTestServer(handlerFunc gin.HandlerFunc) (*httptest.Server, *API) {
 	r := gin.New()
 	r.Use(handlerFunc)
 	// ping every 500 ms, and the client has 500 ms to respond
-	api := New(500*time.Millisecond, 500*time.Millisecond, []string{})
+	api := New(500*time.Millisecond, 500*time.Millisecond, []string{}, nil)
 
 	r.GET("/", api.Handle)
 	server := httptest.NewServer(r)
@@ -637,4 +637,102 @@ func waitForConnectedClients(api *API, count int) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+type fakeMemberChecker struct {
+	members map[uint][]uint
+}
+
+func (f *fakeMemberChecker) GetApplicationMemberUserIDs(applicationID uint) ([]uint, error) {
+	return f.members[applicationID], nil
+}
+
+func bootMemberTestServer(t *testing.T, checker MemberChecker, userIDs, tokens []string) (*httptest.Server, *API) {
+	i := 0
+	server, api := bootTestServer(func(context *gin.Context) {
+		auth.RegisterClient(context, &model.Client{UserID: parseUserID(userIDs[i]), Token: tokens[i]})
+		i++
+	})
+	api.memberChecker = checker
+	return server, api
+}
+
+func parseUserID(s string) uint {
+	var id uint
+	fmt.Sscanf(s, "%d", &id)
+	return id
+}
+
+func TestNotifyApplication_FanOutToOwnerAndMembers(t *testing.T) {
+	mode.Set(mode.TestDev)
+	defer leaktest.Check(t)()
+
+	checker := &fakeMemberChecker{members: map[uint][]uint{5: {2}}}
+	server, api := bootMemberTestServer(t, checker,
+		[]string{"1", "2", "3"}, []string{"t1", "t2", "t3"})
+	defer server.Close()
+	defer api.Close()
+
+	wsURL := wsURL(server.URL)
+	owner := testClient(t, wsURL)
+	defer owner.conn.Close()
+	member := testClient(t, wsURL)
+	defer member.conn.Close()
+	outside := testClient(t, wsURL)
+	defer outside.conn.Close()
+	waitForConnectedClients(api, 3)
+
+	api.NotifyApplication(1, &model.MessageExternal{ID: 7, ApplicationID: 5, Message: "hello"})
+
+	expectMessage(&model.MessageExternal{ID: 7, ApplicationID: 5, Message: "hello"}, owner, member)
+	expectNoMessage(outside)
+}
+
+func TestNotifyApplication_RevocationStopsDeliveryOnExistingConnection(t *testing.T) {
+	mode.Set(mode.TestDev)
+	defer leaktest.Check(t)()
+
+	checker := &fakeMemberChecker{members: map[uint][]uint{5: {2}}}
+	server, api := bootMemberTestServer(t, checker,
+		[]string{"1", "2"}, []string{"t1", "t2"})
+	defer server.Close()
+	defer api.Close()
+
+	wsURL := wsURL(server.URL)
+	owner := testClient(t, wsURL)
+	defer owner.conn.Close()
+	member := testClient(t, wsURL)
+	defer member.conn.Close()
+	waitForConnectedClients(api, 2)
+
+	// while the membership exists the member receives the message.
+	api.NotifyApplication(1, &model.MessageExternal{ID: 1, ApplicationID: 5, Message: "granted"})
+	expectMessage(&model.MessageExternal{ID: 1, ApplicationID: 5, Message: "granted"}, owner, member)
+
+	// revoke: the member keeps its connection but no longer receives data.
+	checker.members[5] = []uint{}
+	api.NotifyApplication(1, &model.MessageExternal{ID: 2, ApplicationID: 5, Message: "revoked"})
+	owner.expectMessage(&model.MessageExternal{ID: 2, ApplicationID: 5, Message: "revoked"})
+	member.expectNoMessage()
+}
+
+func TestNotifyApplication_OwnerIsNeverNotifiedTwice(t *testing.T) {
+	mode.Set(mode.TestDev)
+	defer leaktest.Check(t)()
+
+	// even if the membership table accidentally contains the owner, it must get exactly one message.
+	checker := &fakeMemberChecker{members: map[uint][]uint{5: {1}}}
+	server, api := bootMemberTestServer(t, checker,
+		[]string{"1"}, []string{"t1"})
+	defer server.Close()
+	defer api.Close()
+
+	wsURL := wsURL(server.URL)
+	owner := testClient(t, wsURL)
+	defer owner.conn.Close()
+	waitForConnectedClients(api, 1)
+
+	api.NotifyApplication(1, &model.MessageExternal{ID: 1, ApplicationID: 5, Message: "once"})
+	owner.expectMessage(&model.MessageExternal{ID: 1, ApplicationID: 5, Message: "once"})
+	owner.expectNoMessage()
 }

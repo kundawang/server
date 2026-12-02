@@ -24,8 +24,14 @@ type ApplicationDatabase interface {
 	GetApplicationByToken(token string) (*model.Application, error)
 	GetApplicationByID(id uint) (*model.Application, error)
 	GetApplicationsByUser(userID uint) ([]*model.Application, error)
+	GetApplicationsByUserIncludingMemberships(userID uint) ([]*model.Application, error)
 	DeleteApplicationByID(id uint) error
 	UpdateApplication(application *model.Application) error
+	GetApplicationMembers(applicationID uint) ([]*model.ApplicationMember, error)
+	GetApplicationMember(applicationID, userID uint) (*model.ApplicationMember, error)
+	CreateApplicationMember(member *model.ApplicationMember) error
+	DeleteApplicationMember(applicationID, userID uint) error
+	GetUserByID(id uint) (*model.User, error)
 }
 
 // The ApplicationAPI provides handlers for managing applications.
@@ -145,7 +151,7 @@ func (a *ApplicationAPI) CreateApplication(ctx *gin.Context) {
 //	        $ref: "#/definitions/Error"
 func (a *ApplicationAPI) GetApplications(ctx *gin.Context) {
 	userID := auth.GetUserID(ctx)
-	apps, err := a.DB.GetApplicationsByUser(userID)
+	apps, err := a.DB.GetApplicationsByUserIncludingMemberships(userID)
 	if success := successOrAbort(ctx, 500, err); !success {
 		return
 	}

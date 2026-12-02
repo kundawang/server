@@ -64,4 +64,12 @@ type Application struct {
 	// required: true
 	// example: a1
 	SortKey string `gorm:"type:bytes;uniqueIndex:uix_application_user_id_sort_key,priority:2,length:255" form:"sortKey" query:"sortKey" json:"sortKey"`
+	// Whether the application is shared with the current user by another user
+	// (the current user is a member but not the owner). Not persisted, it is
+	// only populated by the API when listing applications.
+	//
+	// read only: true
+	// required: true
+	// example: false
+	Shared bool `gorm:"-" json:"shared"`
 }

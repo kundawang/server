@@ -440,6 +440,240 @@
         }
       }
     },
+    "/application/{id}/member": {
+      "get": {
+        "security": [
+          {
+            "clientTokenAuthorizationHeader": []
+          },
+          {
+            "clientTokenHeader": []
+          },
+          {
+            "clientTokenQuery": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "application"
+        ],
+        "summary": "Return all members of an application.",
+        "operationId": "getAppMembers",
+        "parameters": [
+          {
+            "type": "integer",
+            "format": "int64",
+            "description": "the application id",
+            "name": "id",
+            "in": "path",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ok",
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/ApplicationMember"
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "500": {
+            "description": "Server Error",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      },
+      "post": {
+        "security": [
+          {
+            "clientTokenAuthorizationHeader": []
+          },
+          {
+            "clientTokenHeader": []
+          },
+          {
+            "clientTokenQuery": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "consumes": [
+          "application/json"
+        ],
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "application"
+        ],
+        "summary": "Add a member to an application.",
+        "operationId": "addAppMember",
+        "parameters": [
+          {
+            "type": "integer",
+            "format": "int64",
+            "description": "the application id",
+            "name": "id",
+            "in": "path",
+            "required": true
+          },
+          {
+            "description": "the user to add as a member",
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/ApplicationMember"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ok",
+            "schema": {
+              "$ref": "#/definitions/ApplicationMember"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "500": {
+            "description": "Server Error",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
+    "/application/{id}/member/{userId}": {
+      "delete": {
+        "security": [
+          {
+            "clientTokenAuthorizationHeader": []
+          },
+          {
+            "clientTokenHeader": []
+          },
+          {
+            "clientTokenQuery": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "application"
+        ],
+        "summary": "Remove a member from an application.",
+        "operationId": "deleteAppMember",
+        "parameters": [
+          {
+            "type": "integer",
+            "format": "int64",
+            "description": "the application id",
+            "name": "id",
+            "in": "path",
+            "required": true
+          },
+          {
+            "type": "integer",
+            "format": "int64",
+            "description": "the id of the user to remove",
+            "name": "userId",
+            "in": "path",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ok"
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "500": {
+            "description": "Server Error",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
     "/application/{id}/message": {
       "get": {
         "security": [
@@ -2594,7 +2828,8 @@
         "internal",
         "image",
         "createdAt",
-        "sortKey"
+        "sortKey",
+        "shared"
       ],
       "properties": {
         "createdAt": {
@@ -2654,6 +2889,13 @@
           "x-go-name": "Name",
           "example": "Backup Server"
         },
+        "shared": {
+          "description": "Whether the application is shared with the current user by another user\n(the current user is a member but not the owner). Not persisted, it is\nonly populated by the API when listing applications.",
+          "type": "boolean",
+          "x-go-name": "Shared",
+          "readOnly": true,
+          "example": false
+        },
         "sortKey": {
           "description": "The sort key of this application. Uses fractional indexing.",
           "type": "string",
@@ -2666,6 +2908,49 @@
           "x-go-name": "Token",
           "readOnly": true,
           "example": "AWH0wZ5r0Mbac.r"
+        }
+      },
+      "x-go-package": "github.com/gotify/server/v3/model"
+    },
+    "ApplicationMember": {
+      "description": "An ApplicationMember grants a non-owner user read-only access to an\napplication: the user receives the application's messages over the\nWebSocket stream and can read its message history, but cannot change\napplication settings, publish with the application token or manage\nmembers.",
+      "type": "object",
+      "title": "ApplicationMember Model",
+      "required": [
+        "appid",
+        "userId",
+        "createdAt"
+      ],
+      "properties": {
+        "appid": {
+          "description": "The application id the membership belongs to.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "ApplicationID",
+          "readOnly": true,
+          "example": 5
+        },
+        "createdAt": {
+          "description": "The date the membership was created.",
+          "type": "string",
+          "format": "date-time",
+          "x-go-name": "CreatedAt",
+          "readOnly": true,
+          "example": "2019-01-01T00:00:00Z"
+        },
+        "userId": {
+          "description": "The id of the user that is a member of the application.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "UserID",
+          "example": 3
+        },
+        "userName": {
+          "description": "The name of the user that is a member of the application.",
+          "type": "string",
+          "x-go-name": "UserName",
+          "readOnly": true,
+          "example": "unicorn"
         }
       },
       "x-go-package": "github.com/gotify/server/v3/model"

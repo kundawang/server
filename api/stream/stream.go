@@ -13,27 +13,37 @@ import (
 	"github.com/gotify/server/v3/auth"
 	"github.com/gotify/server/v3/config"
 	"github.com/gotify/server/v3/model"
+	"github.com/rs/zerolog/log"
 )
 
 // The API provides a handler for a WebSocket stream API.
 type API struct {
-	clients     map[uint][]*client
-	lock        sync.RWMutex
-	pingPeriod  time.Duration
-	pongTimeout time.Duration
-	upgrader    *websocket.Upgrader
+	clients       map[uint][]*client
+	lock          sync.RWMutex
+	pingPeriod    time.Duration
+	pongTimeout   time.Duration
+	upgrader      *websocket.Upgrader
+	memberChecker MemberChecker
+}
+
+// MemberChecker returns the ids of users which are members of an application.
+// It is evaluated on every notification so that revoked memberships stop
+// receiving messages without reconnecting existing clients.
+type MemberChecker interface {
+	GetApplicationMemberUserIDs(applicationID uint) ([]uint, error)
 }
 
 // New creates a new instance of API.
 // pingPeriod: is the interval, in which is server sends the a ping to the client.
 // pongTimeout: is the duration after the connection will be terminated, when the client does not respond with the
 // pong command.
-func New(pingPeriod, pongTimeout time.Duration, allowedWebSocketOrigins []string) *API {
+func New(pingPeriod, pongTimeout time.Duration, allowedWebSocketOrigins []string, memberChecker MemberChecker) *API {
 	return &API{
-		clients:     make(map[uint][]*client),
-		pingPeriod:  pingPeriod,
-		pongTimeout: pingPeriod + pongTimeout,
-		upgrader:    newUpgrader(allowedWebSocketOrigins),
+		clients:       make(map[uint][]*client),
+		pingPeriod:    pingPeriod,
+		pongTimeout:   pingPeriod + pongTimeout,
+		upgrader:      newUpgrader(allowedWebSocketOrigins),
+		memberChecker: memberChecker,
 	}
 }
 
@@ -81,6 +91,33 @@ func (a *API) NotifyDeletedClient(userID uint, token string) {
 
 // Notify notifies the clients with the given userID that a new messages was created.
 func (a *API) Notify(userID uint, msg *model.MessageExternal) {
+	a.notifyUser(userID, msg)
+}
+
+// NotifyApplication notifies the owner and all current members of the
+// application that a new message was created. The membership is evaluated on
+// every call, so a user whose membership was revoked no longer receives any
+// subsequent message, even on an already established connection.
+func (a *API) NotifyApplication(ownerID uint, msg *model.MessageExternal) {
+	a.notifyUser(ownerID, msg)
+
+	if a.memberChecker == nil {
+		return
+	}
+	memberIDs, err := a.memberChecker.GetApplicationMemberUserIDs(msg.ApplicationID)
+	if err != nil {
+		log.Error().Err(err).Uint("app_id", msg.ApplicationID).Msg("Could not load application members for stream notification")
+		return
+	}
+	for _, memberID := range memberIDs {
+		if memberID == ownerID {
+			continue
+		}
+		a.notifyUser(memberID, msg)
+	}
+}
+
+func (a *API) notifyUser(userID uint, msg *model.MessageExternal) {
 	a.lock.RLock()
 	defer a.lock.RUnlock()
 	if clients, ok := a.clients[userID]; ok {

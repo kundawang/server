@@ -72,7 +72,7 @@ func Create(db *database.GormDatabase, vInfo *model.VersionInfo, conf *config.Co
 		})
 	}
 	streamHandler := stream.New(
-		time.Duration(conf.Server.Stream.PingPeriodSeconds)*time.Second, 15*time.Second, conf.Server.Stream.AllowedOrigins,
+		time.Duration(conf.Server.Stream.PingPeriodSeconds)*time.Second, 15*time.Second, conf.Server.Stream.AllowedOrigins, db,
 	)
 	go func() {
 		ticker := time.NewTicker(5 * time.Minute)
@@ -230,6 +230,13 @@ func Create(db *database.GormDatabase, vInfo *model.VersionInfo, conf *config.Co
 			{
 				tokenMessage.GET("", messageHandler.GetMessagesWithApplication)
 				tokenMessage.DELETE("", messageHandler.DeleteMessageWithApplication)
+			}
+
+			member := app.Group("/:id/member")
+			{
+				member.GET("", applicationHandler.GetApplicationMembers)
+				member.POST("", applicationHandler.AddApplicationMember)
+				member.DELETE("/:userId", applicationHandler.DeleteApplicationMember)
 			}
 		}
 

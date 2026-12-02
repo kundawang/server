@@ -44,7 +44,7 @@ func (s *MessageSuite) AfterTest(string, string) {
 	s.db.Close()
 }
 
-func (s *MessageSuite) Notify(userID uint, msg *model.MessageExternal) {
+func (s *MessageSuite) NotifyApplication(ownerID uint, msg *model.MessageExternal) {
 	s.notifiedMessage = msg
 }
 
@@ -656,4 +656,105 @@ func (s *MessageSuite) withURL(scheme, host, path, query string) {
 
 func intPtr(x int) *int {
 	return &x
+}
+
+func (s *MessageSuite) Test_Member_CanReadSharedApplicationHistory() {
+	owner := s.db.User(1)
+	msg := owner.App(1).NewMessage(10)
+	s.db.NewUser(2)
+	assert.NoError(s.T(), s.db.CreateApplicationMember(&model.ApplicationMember{ApplicationID: 1, UserID: 2}))
+
+	test.WithUser(s.ctx, 2)
+	s.ctx.Params = gin.Params{{Key: "id", Value: "1"}}
+	s.a.GetMessagesWithApplication(s.ctx)
+	assert.Equal(s.T(), 200, s.recorder.Code)
+
+	expected := &model.PagedMessages{
+		Paging:   model.Paging{Limit: 100, Size: 1, Next: ""},
+		Messages: toExternalMessages([]*model.Message{&msg}),
+	}
+	test.BodyEquals(s.T(), expected, s.recorder)
+}
+
+func (s *MessageSuite) Test_NonMember_CannotReadApplicationHistory() {
+	s.db.User(1).App(1).NewMessage(10)
+	s.db.NewUser(2)
+
+	test.WithUser(s.ctx, 2)
+	s.ctx.Params = gin.Params{{Key: "id", Value: "1"}}
+	s.a.GetMessagesWithApplication(s.ctx)
+	assert.Equal(s.T(), 404, s.recorder.Code)
+}
+
+func (s *MessageSuite) Test_Member_GetMessagesIncludesSharedApplications() {
+	s.db.User(1).App(1).NewMessage(10)
+	member := s.db.User(2)
+	own := member.App(2).NewMessage(20)
+	s.db.User(3).App(3).NewMessage(30)
+	assert.NoError(s.T(), s.db.CreateApplicationMember(&model.ApplicationMember{ApplicationID: 1, UserID: 2}))
+
+	shared, err := s.db.GetMessageByID(10)
+	assert.NoError(s.T(), err)
+
+	test.WithUser(s.ctx, 2)
+	s.a.GetMessages(s.ctx)
+	assert.Equal(s.T(), 200, s.recorder.Code)
+
+	expected := &model.PagedMessages{
+		Paging: model.Paging{Limit: 100, Size: 2, Next: ""},
+		Messages: []*model.MessageExternal{
+			toExternalMessage(&own),
+			toExternalMessage(shared),
+		},
+	}
+	test.BodyEquals(s.T(), expected, s.recorder)
+}
+
+func (s *MessageSuite) Test_RevokedMember_CannotReadAnymore() {
+	s.db.User(1).App(1).NewMessage(10)
+	s.db.NewUser(2)
+	assert.NoError(s.T(), s.db.CreateApplicationMember(&model.ApplicationMember{ApplicationID: 1, UserID: 2}))
+	assert.NoError(s.T(), s.db.DeleteApplicationMember(1, 2))
+
+	test.WithUser(s.ctx, 2)
+	s.ctx.Params = gin.Params{{Key: "id", Value: "1"}}
+	s.a.GetMessagesWithApplication(s.ctx)
+	assert.Equal(s.T(), 404, s.recorder.Code)
+
+	// and the all-messages endpoint no longer contains the shared message.
+	s.a.GetMessages(s.ctx)
+	expected := &model.PagedMessages{Paging: model.Paging{Limit: 100, Size: 0, Next: ""}, Messages: []*model.MessageExternal{}}
+	test.BodyEquals(s.T(), expected, s.recorder)
+}
+
+func (s *MessageSuite) Test_Member_CannotDeleteMessagesOrApplications() {
+	s.db.User(1).App(1).NewMessage(10)
+	s.db.NewUser(2)
+	assert.NoError(s.T(), s.db.CreateApplicationMember(&model.ApplicationMember{ApplicationID: 1, UserID: 2}))
+
+	test.WithUser(s.ctx, 2)
+	s.ctx.Params = gin.Params{{Key: "id", Value: "1"}}
+	s.a.DeleteMessageWithApplication(s.ctx)
+	assert.Equal(s.T(), 404, s.recorder.Code)
+
+	s.ctx.Params = gin.Params{{Key: "id", Value: "10"}}
+	s.a.DeleteMessage(s.ctx)
+	assert.Equal(s.T(), 404, s.recorder.Code)
+
+	// the messages are untouched.
+	if msg, err := s.db.GetMessageByID(10); assert.NoError(s.T(), err) {
+		assert.NotNil(s.T(), msg)
+	}
+}
+
+func (s *MessageSuite) Test_Member_CannotPublishWithAppID() {
+	s.db.User(1).App(1)
+	s.db.NewUser(2)
+	assert.NoError(s.T(), s.db.CreateApplicationMember(&model.ApplicationMember{ApplicationID: 1, UserID: 2}))
+
+	test.WithUser(s.ctx, 2)
+	s.ctx.Request = httptest.NewRequest("POST", "/message", strings.NewReader(`{"appid":1,"message":"hi"}`))
+	s.ctx.Request.Header.Set("Content-Type", "application/json")
+	s.a.CreateMessage(s.ctx)
+	assert.Equal(s.T(), 400, s.recorder.Code)
 }

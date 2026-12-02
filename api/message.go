@@ -24,13 +24,14 @@ type MessageDatabase interface {
 	DeleteMessagesByUser(userID uint) error
 	DeleteMessagesByApplication(applicationID uint) error
 	CreateMessage(message *model.Message) error
+	IsApplicationMember(applicationID, userID uint) (bool, error)
 }
 
 var timeNow = time.Now
 
 // Notifier notifies when a new message was created.
 type Notifier interface {
-	Notify(userID uint, message *model.MessageExternal)
+	NotifyApplication(ownerID uint, message *model.MessageExternal)
 }
 
 // The MessageAPI provides handlers for managing messages.
@@ -180,18 +181,40 @@ func (a *MessageAPI) GetMessagesWithApplication(ctx *gin.Context) {
 			if success := successOrAbort(ctx, 500, err); !success {
 				return
 			}
-			if app != nil && app.UserID == auth.GetUserID(ctx) {
-				// the +1 is used to check if there are more messages and will be removed on buildWithPaging
-				messages, err := a.DB.GetMessagesByApplicationSince(id, params.Limit+1, params.Since)
-				if success := successOrAbort(ctx, 500, err); !success {
-					return
-				}
-				ctx.JSON(200, buildWithPaging(ctx, params, messages))
-			} else {
-				ctx.AbortWithError(404, errors.New("application does not exist"))
+			if !a.canReadApplication(ctx, app) {
+				return
 			}
+			// the +1 is used to check if there are more messages and will be removed on buildWithPaging
+			messages, err := a.DB.GetMessagesByApplicationSince(id, params.Limit+1, params.Since)
+			if success := successOrAbort(ctx, 500, err); !success {
+				return
+			}
+			ctx.JSON(200, buildWithPaging(ctx, params, messages))
 		})
 	})
+}
+
+// canReadApplication reports whether the current user may read messages of the
+// application: the owner or a user with an application membership. A nil
+// application, a missing membership or a database failure aborts the request.
+func (a *MessageAPI) canReadApplication(ctx *gin.Context, app *model.Application) bool {
+	if app == nil {
+		ctx.AbortWithError(404, errors.New("application does not exist"))
+		return false
+	}
+	userID := auth.GetUserID(ctx)
+	if app.UserID == userID {
+		return true
+	}
+	isMember, err := a.DB.IsApplicationMember(app.ID, userID)
+	if success := successOrAbort(ctx, 500, err); !success {
+		return false
+	}
+	if !isMember {
+		ctx.AbortWithError(404, errors.New("application does not exist"))
+		return false
+	}
+	return true
 }
 
 // DeleteMessages delete all messages from a user.
@@ -405,7 +428,7 @@ func (a *MessageAPI) createMessage(app *model.Application, message *model.Create
 	if err := a.DB.CreateMessage(msgInternal); err != nil {
 		return nil, err
 	}
-	a.Notifier.Notify(app.UserID, toExternalMessage(msgInternal))
+	a.Notifier.NotifyApplication(app.UserID, toExternalMessage(msgInternal))
 	return toExternalMessage(msgInternal), nil
 }
 
