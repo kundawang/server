@@ -24,6 +24,9 @@ type MessageDatabase interface {
 	DeleteMessagesByUser(userID uint) error
 	DeleteMessagesByApplication(applicationID uint) error
 	CreateMessage(message *model.Message) error
+	GetOwnedMessageIDs(userID uint, messageIDs []uint) ([]uint, error)
+	MarkMessagesRead(userID uint, messageIDs []uint, readAt time.Time) (created, saved []*model.MessageReadState, err error)
+	GetMessageReadChangesSince(userID, since uint, limit int) ([]*model.MessageReadState, error)
 }
 
 var timeNow = time.Now
@@ -33,10 +36,17 @@ type Notifier interface {
 	Notify(userID uint, message *model.MessageExternal)
 }
 
+// ReadStateNotifier notifies other connected clients of the same user about
+// persisted message read-state changes over the existing stream connection.
+type ReadStateNotifier interface {
+	NotifyMessageRead(userID uint, event *model.MessageReadEvent)
+}
+
 // The MessageAPI provides handlers for managing messages.
 type MessageAPI struct {
-	DB       MessageDatabase
-	Notifier Notifier
+	DB                MessageDatabase
+	Notifier          Notifier
+	ReadStateNotifier ReadStateNotifier
 }
 
 type pagingParams struct {

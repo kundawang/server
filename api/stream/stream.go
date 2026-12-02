@@ -81,12 +81,34 @@ func (a *API) NotifyDeletedClient(userID uint, token string) {
 
 // Notify notifies the clients with the given userID that a new messages was created.
 func (a *API) Notify(userID uint, msg *model.MessageExternal) {
+	a.dispatch(userID, msg)
+}
+
+// NotifyMessageRead notifies all connected clients of the given user that
+// one or more of its messages were marked read on another client. The event
+// is routed strictly by userID, so clients of other users never receive it,
+// even when a message id happens to be identical across users. The payload
+// uses a dedicated event shape instead of the historical MessageExternal
+// shape, so legacy clients keep working with the original message events.
+func (a *API) NotifyMessageRead(userID uint, event *model.MessageReadEvent) {
+	if event == nil {
+		return
+	}
+	event.Event = model.MessageReadEventName
+	event.UserID = userID
+	a.dispatch(userID, event)
+}
+
+// dispatch enqueues a payload for every connection registered to the user.
+// A slow or closing connection must never block the broadcast to the others:
+// the send selects on the connection's closed channel.
+func (a *API) dispatch(userID uint, payload any) {
 	a.lock.RLock()
 	defer a.lock.RUnlock()
 	if clients, ok := a.clients[userID]; ok {
 		for _, c := range clients {
 			select {
-			case c.write <- msg:
+			case c.write <- payload:
 			case <-c.closed:
 			}
 		}

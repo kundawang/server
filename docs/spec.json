@@ -1687,6 +1687,147 @@
         }
       }
     },
+    "/message/read": {
+      "get": {
+        "security": [
+          {
+            "clientTokenAuthorizationHeader": []
+          },
+          {
+            "clientTokenHeader": []
+          },
+          {
+            "clientTokenQuery": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "message"
+        ],
+        "summary": "Return the per-user message read-state change feed.",
+        "operationId": "getMessageReads",
+        "parameters": [
+          {
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer",
+            "default": 100,
+            "description": "the maximal amount of read-state changes to return",
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "minimum": 0,
+            "type": "integer",
+            "format": "int64",
+            "description": "return read-state changes with a cursor greater than this value",
+            "name": "since",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ok",
+            "schema": {
+              "$ref": "#/definitions/PagedMessageReads"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      },
+      "post": {
+        "security": [
+          {
+            "clientTokenAuthorizationHeader": []
+          },
+          {
+            "clientTokenHeader": []
+          },
+          {
+            "clientTokenQuery": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "consumes": [
+          "application/json"
+        ],
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "message"
+        ],
+        "summary": "Mark messages as read (bulk, idempotent).",
+        "operationId": "markMessagesRead",
+        "parameters": [
+          {
+            "description": "the message ids to mark read",
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/MarkMessagesReadRequest"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ok",
+            "schema": {
+              "$ref": "#/definitions/MarkMessagesReadResponse"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "Message does not exist or belongs to another user",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
     "/message/{id}": {
       "delete": {
         "security": [
@@ -1745,6 +1886,74 @@
           },
           "404": {
             "description": "Not Found",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
+    "/message/{id}/read": {
+      "post": {
+        "security": [
+          {
+            "clientTokenAuthorizationHeader": []
+          },
+          {
+            "clientTokenHeader": []
+          },
+          {
+            "clientTokenQuery": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "message"
+        ],
+        "summary": "Mark a single message as read (idempotent).",
+        "operationId": "markMessageRead",
+        "parameters": [
+          {
+            "type": "integer",
+            "format": "int64",
+            "description": "the message id",
+            "name": "id",
+            "in": "path",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ok",
+            "schema": {
+              "$ref": "#/definitions/MarkMessagesReadResponse"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "Message does not exist or belongs to another user",
             "schema": {
               "$ref": "#/definitions/Error"
             }
@@ -3065,6 +3274,77 @@
       },
       "x-go-package": "github.com/gotify/server/v3/model"
     },
+    "MarkMessagesReadRequest": {
+      "type": "object",
+      "title": "MarkMessagesReadRequest is the body of the bulk mark-read endpoint.",
+      "required": [
+        "ids"
+      ],
+      "properties": {
+        "id": {
+          "description": "A single message id, accepted for convenience.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "ID",
+          "example": 25
+        },
+        "ids": {
+          "description": "The ids of the messages to mark as read. Every id must belong to an\napplication owned by the authenticated user; marking is idempotent:\nmessages that were already read are not changed and do not produce a\nnew realtime event.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "x-go-name": "IDs",
+          "example": [
+            25,
+            26
+          ]
+        },
+        "messageIds": {
+          "description": "Alternative spelling for the message ids, accepted for convenience.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "x-go-name": "MessageIDs",
+          "example": [
+            25,
+            26
+          ]
+        }
+      },
+      "x-go-package": "github.com/gotify/server/v3/model"
+    },
+    "MarkMessagesReadResponse": {
+      "type": "object",
+      "title": "MarkMessagesReadResponse is returned after marking messages read.",
+      "required": [
+        "reads",
+        "cursor"
+      ],
+      "properties": {
+        "cursor": {
+          "description": "The highest cursor among the returned read states.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "Cursor",
+          "readOnly": true,
+          "example": 42
+        },
+        "reads": {
+          "description": "The resulting read states for the requested messages, ordered by\ncursor ascending.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MessageRead"
+          },
+          "x-go-name": "Reads",
+          "readOnly": true
+        }
+      },
+      "x-go-package": "github.com/gotify/server/v3/model"
+    },
     "Message": {
       "description": "The MessageExternal holds information about a message which was sent by an Application.",
       "type": "object",
@@ -3135,6 +3415,113 @@
         }
       },
       "x-go-name": "MessageExternal",
+      "x-go-package": "github.com/gotify/server/v3/model"
+    },
+    "MessageRead": {
+      "description": "MessageReadExternal is the API representation of a single per-user read\nstate entry.",
+      "type": "object",
+      "required": [
+        "messageId",
+        "readAt",
+        "cursor"
+      ],
+      "properties": {
+        "cursor": {
+          "description": "The monotonic read-change cursor (the internal read-state row id).\nUse this as the `since` value when catching up after a reconnect.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "Cursor",
+          "readOnly": true,
+          "example": 42
+        },
+        "messageId": {
+          "description": "The id of the message whose read state is represented.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "MessageID",
+          "readOnly": true,
+          "example": 25
+        },
+        "readAt": {
+          "description": "The time at which the message was marked as read.",
+          "type": "string",
+          "format": "date-time",
+          "x-go-name": "ReadAt",
+          "readOnly": true,
+          "example": "2026-12-03T19:36:10.5045044+01:00"
+        }
+      },
+      "x-go-name": "MessageReadExternal",
+      "x-go-package": "github.com/gotify/server/v3/model"
+    },
+    "MessageReadChange": {
+      "type": "object",
+      "title": "MessageReadChange describes one newly persisted read-state change.",
+      "properties": {
+        "cursor": {
+          "description": "The read-change cursor of this change.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "Cursor"
+        },
+        "messageId": {
+          "description": "The id of the message that was marked read.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "MessageID"
+        },
+        "readAt": {
+          "description": "The time at which it was marked read.",
+          "type": "string",
+          "format": "date-time",
+          "x-go-name": "ReadAt"
+        }
+      },
+      "x-go-package": "github.com/gotify/server/v3/model"
+    },
+    "MessageReadEvent": {
+      "description": "MessageReadEvent is the realtime payload broadcast to all connections of\nthe user whose client marked messages read. It is routed strictly by\nUserID: connections of other users never receive it, even when they happen\nto own a message with the same numeric id.",
+      "type": "object",
+      "required": [
+        "event",
+        "userId",
+        "cursor",
+        "changes"
+      ],
+      "properties": {
+        "changes": {
+          "description": "The newly created read-state changes. Idempotent re-marks produce no\nevent because they create no changes.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MessageReadChange"
+          },
+          "x-go-name": "Changes",
+          "readOnly": true
+        },
+        "cursor": {
+          "description": "The latest cursor after this batch of changes.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "Cursor",
+          "readOnly": true,
+          "example": 7
+        },
+        "event": {
+          "description": "Event discriminator, always \"message_read\".",
+          "type": "string",
+          "x-go-name": "Event",
+          "readOnly": true,
+          "example": "message_read"
+        },
+        "userId": {
+          "description": "The id of the user whose read state changed.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "UserID",
+          "readOnly": true,
+          "example": 1
+        }
+      },
       "x-go-package": "github.com/gotify/server/v3/model"
     },
     "OIDCExternalAuthorizeRequest": {
@@ -3239,6 +3626,29 @@
         },
         "user": {
           "$ref": "#/definitions/User"
+        }
+      },
+      "x-go-package": "github.com/gotify/server/v3/model"
+    },
+    "PagedMessageReads": {
+      "description": "PagedMessageReads is the cursor-paged read-change feed used to catch up\nread state after a reconnect.",
+      "type": "object",
+      "required": [
+        "paging",
+        "reads"
+      ],
+      "properties": {
+        "paging": {
+          "$ref": "#/definitions/Paging"
+        },
+        "reads": {
+          "description": "The read-state changes, ordered by cursor ascending.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MessageRead"
+          },
+          "x-go-name": "Reads",
+          "readOnly": true
         }
       },
       "x-go-package": "github.com/gotify/server/v3/model"

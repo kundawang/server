@@ -75,21 +75,31 @@ func (d *GormDatabase) GetMessagesByApplicationSince(appID uint, limit int, sinc
 	return messages, err
 }
 
-// DeleteMessageByID deletes a message by its id.
+// DeleteMessageByID deletes a message by its id and removes the associated
+// per-user read state so no orphaned read cursors remain.
 func (d *GormDatabase) DeleteMessageByID(id uint) error {
+	if err := d.DeleteMessageReadStatesByMessageIDs(id); err != nil {
+		return err
+	}
 	return d.DB.Where("id = ?", id).Delete(&model.Message{}).Error
 }
 
-// DeleteMessagesByApplication deletes all messages from an application.
+// DeleteMessagesByApplication deletes all messages from an application and
+// their read state.
 func (d *GormDatabase) DeleteMessagesByApplication(applicationID uint) error {
+	if err := d.DeleteMessageReadStatesByApplication(applicationID); err != nil {
+		return err
+	}
 	return d.DB.Where("application_id = ?", applicationID).Delete(&model.Message{}).Error
 }
 
-// DeleteMessagesByUser deletes all messages from a user.
+// DeleteMessagesByUser deletes all messages from a user and their read state.
 func (d *GormDatabase) DeleteMessagesByUser(userID uint) error {
 	app, _ := d.GetApplicationsByUser(userID)
 	for _, app := range app {
-		d.DeleteMessagesByApplication(app.ID)
+		if err := d.DeleteMessagesByApplication(app.ID); err != nil {
+			return err
+		}
 	}
-	return nil
+	return d.DeleteMessageReadStatesByUser(userID)
 }

@@ -78,6 +78,12 @@ func (d *GormDatabase) DeleteUserByID(id uint) error {
 	for _, conf := range pluginConfs {
 		d.DeletePluginConfByID(conf.ID)
 	}
+	// Safety net: the application/message deletions above already remove read
+	// state through the message cleanup paths; this also covers any orphaned
+	// read-state rows and guarantees no per-user state survives user deletion.
+	if err := d.DeleteMessageReadStatesByUser(id); err != nil {
+		return err
+	}
 	return d.DB.Where("id = ?", id).Delete(&model.User{}).Error
 }
 
