@@ -4,7 +4,7 @@ import {action, runInAction} from 'mobx';
 import {BaseStore} from '../common/BaseStore';
 import * as config from '../config';
 import {SnackReporter} from '../snack/SnackManager';
-import {IApplication} from '../types';
+import {IApplication, IPublicBoardStatus} from '../types';
 import {arrayMove} from '@dnd-kit/sortable';
 
 export class AppStore extends BaseStore<IApplication> {
@@ -44,6 +44,36 @@ export class AppStore extends BaseStore<IApplication> {
             throw new Error('unexpected response from server');
         }
         return response.data.regenerateToken.token;
+    }
+
+    public async getBoard(id: number): Promise<IPublicBoardStatus> {
+        const response = await axios.get<IPublicBoardStatus>(
+            `${config.get('url')}application/${id}/board`
+        );
+        return response.data;
+    }
+
+    public async publishBoard(id: number): Promise<IPublicBoardStatus> {
+        const response = await axios.post<IPublicBoardStatus>(
+            `${config.get('url')}application/${id}/board/publish`,
+            {}
+        );
+        this.snack('Public board published');
+        return response.data;
+    }
+
+    public async rotateBoard(id: number): Promise<IPublicBoardStatus> {
+        const response = await axios.post<IPublicBoardStatus>(
+            `${config.get('url')}application/${id}/board/rotate`,
+            {}
+        );
+        this.snack('Public board address rotated; old links stopped working');
+        return response.data;
+    }
+
+    public async revokeBoard(id: number): Promise<void> {
+        await axios.delete(`${config.get('url')}application/${id}/board`);
+        this.snack('Public board revoked');
     }
 
     public async deleteImage(id: number): Promise<void> {

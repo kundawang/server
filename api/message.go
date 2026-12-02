@@ -33,10 +33,17 @@ type Notifier interface {
 	Notify(userID uint, message *model.MessageExternal)
 }
 
+// BoardNotifier fans a sanitized copy of a new message out to the anonymous
+// public-board streams of the message's application.
+type BoardNotifier interface {
+	NotifyBoardMessage(appID uint, message *model.PublicMessage)
+}
+
 // The MessageAPI provides handlers for managing messages.
 type MessageAPI struct {
-	DB       MessageDatabase
-	Notifier Notifier
+	DB            MessageDatabase
+	Notifier      Notifier
+	BoardNotifier BoardNotifier
 }
 
 type pagingParams struct {
@@ -405,8 +412,14 @@ func (a *MessageAPI) createMessage(app *model.Application, message *model.Create
 	if err := a.DB.CreateMessage(msgInternal); err != nil {
 		return nil, err
 	}
-	a.Notifier.Notify(app.UserID, toExternalMessage(msgInternal))
-	return toExternalMessage(msgInternal), nil
+	external := toExternalMessage(msgInternal)
+	a.Notifier.Notify(app.UserID, external)
+	// Every message of a published application is public on its board; the
+	// board DTO is sanitized (no extras) at the conversion boundary.
+	if a.BoardNotifier != nil {
+		a.BoardNotifier.NotifyBoardMessage(app.ID, toPublicMessage(msgInternal))
+	}
+	return external, nil
 }
 
 func toInternalMessage(msg *model.CreateMessage) *model.Message {

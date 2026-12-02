@@ -1,5 +1,6 @@
 import React, {ChangeEvent, useEffect, useRef, useState} from 'react';
 import Key from '@mui/icons-material/Key';
+import Campaign from '@mui/icons-material/Campaign';
 import Grid from '@mui/material/Grid';
 import IconButton from '@mui/material/IconButton';
 import Paper from '@mui/material/Paper';
@@ -28,6 +29,7 @@ import {CSS} from '@dnd-kit/utilities';
 import ConfirmDialog from '../common/ConfirmDialog';
 import DefaultPage from '../common/DefaultPage';
 import {AddApplicationDialog} from './AddApplicationDialog';
+import {PublicBoardDialog} from './PublicBoardDialog';
 import * as config from '../config';
 import {UpdateApplicationDialog} from './UpdateApplicationDialog';
 import {IApplication} from '../types';
@@ -67,6 +69,7 @@ const Applications = observer(() => {
     const [toDeleteImage, setToDeleteImage] = useState<IApplication>();
     const [toUpdateApp, setToUpdateApp] = useState<IApplication>();
     const [toRegenerateTokenApp, setToRegenerateTokenApp] = useState<IApplication>();
+    const [toBoardApp, setToBoardApp] = useState<IApplication>();
     const [toShowToken, setToShowToken] = useState<string>('');
     const [createDialog, setCreateDialog] = useState<boolean>(false);
 
@@ -144,6 +147,7 @@ const Applications = observer(() => {
                                             key={app.id}
                                             app={app}
                                             fRegenerateToken={() => setToRegenerateTokenApp(app)}
+                                            fBoard={() => setToBoardApp(app)}
                                             fUpload={() => handleImageUploadClick(app.id)}
                                             fDeleteImage={() => setToDeleteImage(app)}
                                             fDelete={() => setToDeleteApp(app)}
@@ -186,6 +190,9 @@ const Applications = observer(() => {
                     initialDefaultPriority={toUpdateApp?.defaultPriority}
                 />
             )}
+            {toBoardApp != null && (
+                <PublicBoardDialog app={toBoardApp} fClose={() => setToBoardApp(undefined)} />
+            )}
             {toRegenerateTokenApp != null && (
                 <ConfirmDialog
                     title="Confirm Token Regeneration"
@@ -227,13 +234,14 @@ const Applications = observer(() => {
 interface IRowProps {
     app: IApplication;
     fRegenerateToken: VoidFunction;
+    fBoard: VoidFunction;
     fUpload: VoidFunction;
     fDeleteImage: VoidFunction;
     fDelete: VoidFunction;
     fEdit: VoidFunction;
 }
 
-const Row = ({app, fRegenerateToken, fDelete, fUpload, fDeleteImage, fEdit}: IRowProps) => {
+const Row = ({app, fRegenerateToken, fBoard, fDelete, fUpload, fDeleteImage, fEdit}: IRowProps) => {
     const {classes} = useStyles();
     const isDefaultImage = app.image === 'static/defaultapp.png';
 
@@ -294,6 +302,13 @@ const Row = ({app, fRegenerateToken, fDelete, fUpload, fDeleteImage, fEdit}: IRo
                 <IconButton onClick={fRegenerateToken} className="regenerate-token">
                     <Key />
                 </IconButton>
+            </TableCell>
+            <TableCell align="right" padding="none">
+                <Tooltip title="Public board" placement="top" arrow>
+                    <IconButton onClick={fBoard} className="public-board">
+                        <Campaign />
+                    </IconButton>
+                </Tooltip>
             </TableCell>
             <TableCell align="right" padding="none">
                 <IconButton onClick={fEdit} className="edit">

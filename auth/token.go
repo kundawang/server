@@ -16,6 +16,11 @@ import (
 const (
 	maxTimestampDiffSeconds = 15 * 60
 	randomTokenLength       = 22 // ~2^132 keyspace
+	// publicBoardTokenPrefix marks capability tokens for anonymous public boards.
+	publicBoardTokenPrefix = "pb_"
+	// publicBoardTokenLength is the number of random alphabet characters in a
+	// board token (~2^239 keyspace), making enumeration infeasible.
+	publicBoardTokenLength = 40
 )
 
 var (
@@ -182,6 +187,14 @@ func GenerateApplicationToken() (publicForm, privateForm string) {
 func GenerateClientToken() (publicForm, privateForm string) {
 	token := NewEnhancedToken("c")
 	return token.PublicForm(), token.String()
+}
+
+// GeneratePublicBoardToken generates the secret capability token for a public
+// board. It is a plain high-entropy opaque token (unlike application/client
+// tokens it is never parsed as an enhanced token) and is only used to resolve
+// the board it belongs to.
+func GeneratePublicBoardToken() string {
+	return publicBoardTokenPrefix + generateRandomString(publicBoardTokenLength)
 }
 
 // GeneratePluginToken generates a plugin token.

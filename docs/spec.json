@@ -284,6 +284,228 @@
         }
       }
     },
+    "/application/{id}/board": {
+      "get": {
+        "security": [
+          {
+            "clientTokenAuthorizationHeader": []
+          },
+          {
+            "clientTokenHeader": []
+          },
+          {
+            "clientTokenQuery": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "description": "Return the public board status (including the capability token and address)\nfor an application owned by the authenticated user.",
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "application"
+        ],
+        "operationId": "getApplicationBoard",
+        "parameters": [
+          {
+            "type": "integer",
+            "format": "int64",
+            "description": "the application id",
+            "name": "id",
+            "in": "path",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ok",
+            "schema": {
+              "$ref": "#/definitions/PublicBoardStatus"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "Application does not exist or is not owned by the caller",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      },
+      "delete": {
+        "security": [
+          {
+            "clientTokenAuthorizationHeader": []
+          },
+          {
+            "clientTokenHeader": []
+          },
+          {
+            "clientTokenQuery": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "description": "Revoke the public board. The old link and all connected real-time streams\nstop working immediately; the application becomes private again.",
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "application"
+        ],
+        "operationId": "revokeApplicationBoard",
+        "parameters": [
+          {
+            "type": "integer",
+            "format": "int64",
+            "description": "the application id",
+            "name": "id",
+            "in": "path",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ok",
+            "schema": {
+              "$ref": "#/definitions/PublicBoardStatus"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "Application does not exist or is not owned by the caller",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
+    "/application/{id}/board/publish": {
+      "post": {
+        "security": [
+          {
+            "clientTokenAuthorizationHeader": []
+          },
+          {
+            "clientTokenHeader": []
+          },
+          {
+            "clientTokenQuery": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "description": "Publish a read-only anonymous public board for the application. The response\ncontains the board capability token and the address to display on the duty\nroom screen. All applications are private until this action is taken.",
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "application"
+        ],
+        "operationId": "publishApplicationBoard",
+        "parameters": [
+          {
+            "type": "integer",
+            "format": "int64",
+            "description": "the application id",
+            "name": "id",
+            "in": "path",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ok",
+            "schema": {
+              "$ref": "#/definitions/PublicBoardStatus"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "Application does not exist or is not owned by the caller",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
+    "/application/{id}/board/rotate": {
+      "post": {
+        "security": [
+          {
+            "clientTokenAuthorizationHeader": []
+          },
+          {
+            "clientTokenHeader": []
+          },
+          {
+            "clientTokenQuery": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "description": "Rotate the public board address. The previous link and every connected\nreal-time stream using it are invalidated immediately.",
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "application"
+        ],
+        "operationId": "rotateApplicationBoard",
+        "parameters": [
+          {
+            "type": "integer",
+            "format": "int64",
+            "description": "the application id",
+            "name": "id",
+            "in": "path",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ok",
+            "schema": {
+              "$ref": "#/definitions/PublicBoardStatus"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "Application does not exist or is not owned by the caller",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
     "/application/{id}/image": {
       "post": {
         "security": [
@@ -952,6 +1174,162 @@
           },
           "default": {
             "description": "Error",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
+    "/board/{token}": {
+      "get": {
+        "description": "Serves the standalone public board page. The token is the board capability\nissued by the application owner; no authentication is required.",
+        "produces": [
+          "text/html"
+        ],
+        "tags": [
+          "publicBoard"
+        ],
+        "operationId": "getBoardPage",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "the public board capability token",
+            "name": "token",
+            "in": "path",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ok"
+          },
+          "404": {
+            "description": "Board unknown, rotated or revoked"
+          }
+        }
+      }
+    },
+    "/board/{token}/info": {
+      "get": {
+        "description": "No authentication is required; the board token is the capability.",
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "publicBoard"
+        ],
+        "summary": "Return the public board metadata (application name, description and image).",
+        "operationId": "getBoardInfo",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "the public board capability token",
+            "name": "token",
+            "in": "path",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ok",
+            "schema": {
+              "$ref": "#/definitions/PublicBoardInfo"
+            }
+          },
+          "404": {
+            "description": "Board unknown, rotated or revoked",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
+    "/board/{token}/messages": {
+      "get": {
+        "description": "Return the public message history of one board. Only messages of the board's\napplication are returned; extras and all other applications' data are never\nincluded. Paging works like /message (limit/since, newest first).",
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "publicBoard"
+        ],
+        "operationId": "getBoardMessages",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "the public board capability token",
+            "name": "token",
+            "in": "path",
+            "required": true
+          },
+          {
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer",
+            "default": 100,
+            "description": "the maximal amount of messages to return",
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "minimum": 0,
+            "type": "integer",
+            "format": "int64",
+            "description": "return all messages with an ID less than this value",
+            "name": "since",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ok",
+            "schema": {
+              "$ref": "#/definitions/PublicPagedMessages"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "Board unknown, rotated or revoked",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
+    "/board/{token}/stream": {
+      "get": {
+        "description": "The connection is closed immediately by the server when the owner rotates or\nrevokes the board address (or deletes the application).",
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "publicBoard"
+        ],
+        "summary": "WebSocket returning newly created public messages of the board's application.",
+        "operationId": "streamBoard",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "the public board capability token",
+            "name": "token",
+            "in": "path",
+            "required": true
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Switching Protocols"
+          },
+          "404": {
+            "description": "Board unknown, rotated or revoked",
             "schema": {
               "$ref": "#/definitions/Error"
             }
@@ -3355,6 +3733,180 @@
         }
       },
       "x-go-name": "PluginConfExternal",
+      "x-go-package": "github.com/gotify/server/v3/model"
+    },
+    "PublicBoard": {
+      "description": "The token and the row are never serialized in owner or public responses;\nthe token is only returned through the owner board management endpoints.",
+      "type": "object",
+      "title": "PublicBoard is the explicitly published, read-only anonymous board of one\nApplication. A row exists exactly while the application owner has published\na board. The Token is a high-entropy capability embedded in the board\naddress: anyone holding the address may read the board's public history and\nreal-time stream, but nothing else. Rotating the token or deleting the row\ninvalidates every old link and closes every connected board stream.",
+      "properties": {
+        "createdAt": {
+          "description": "The date the board was first published.",
+          "type": "string",
+          "format": "date-time",
+          "x-go-name": "CreatedAt"
+        },
+        "updatedAt": {
+          "description": "The date the board was last updated (e.g. token rotation).",
+          "type": "string",
+          "format": "date-time",
+          "x-go-name": "UpdatedAt"
+        }
+      },
+      "x-go-package": "github.com/gotify/server/v3/model"
+    },
+    "PublicBoardInfo": {
+      "description": "PublicBoardInfo is the anonymous metadata shown on a public board. It only\ncarries display-safe application fields: no token, user id, settings or\nany other application's data.",
+      "type": "object",
+      "required": [
+        "name",
+        "image"
+      ],
+      "properties": {
+        "description": {
+          "description": "The application description shown on the board.",
+          "type": "string",
+          "x-go-name": "Description",
+          "example": "Public alerts for the operations duty room"
+        },
+        "image": {
+          "description": "A ready-to-use image URL (served without authentication).",
+          "type": "string",
+          "x-go-name": "Image",
+          "example": "/image/abc123.png"
+        },
+        "name": {
+          "description": "The application name shown on the board.",
+          "type": "string",
+          "x-go-name": "Name",
+          "example": "Duty Room Alerts"
+        }
+      },
+      "x-go-package": "github.com/gotify/server/v3/model"
+    },
+    "PublicBoardStatus": {
+      "description": "PublicBoardStatus is the owner-facing representation of an application's\npublic board configuration.",
+      "type": "object",
+      "required": [
+        "published"
+      ],
+      "properties": {
+        "messagesUrl": {
+          "description": "The relative JSON history endpoint of the board.",
+          "type": "string",
+          "x-go-name": "MessagesURL",
+          "readOnly": true,
+          "example": "/board/pb_a1b2c3.../messages"
+        },
+        "published": {
+          "description": "Whether the public board is currently published.",
+          "type": "boolean",
+          "x-go-name": "Published",
+          "example": true
+        },
+        "streamUrl": {
+          "description": "The relative WebSocket stream endpoint of the board.",
+          "type": "string",
+          "x-go-name": "StreamURL",
+          "readOnly": true,
+          "example": "/board/pb_a1b2c3.../stream"
+        },
+        "token": {
+          "description": "The board capability token. Empty when the board is not published.\nTreat it as a secret: it grants anonymous read access to the board.",
+          "type": "string",
+          "x-go-name": "Token",
+          "readOnly": true,
+          "example": "pb_a1b2c3..."
+        },
+        "url": {
+          "description": "The relative, read-only board page address.",
+          "type": "string",
+          "x-go-name": "URL",
+          "readOnly": true,
+          "example": "/board/pb_a1b2c3..."
+        }
+      },
+      "x-go-package": "github.com/gotify/server/v3/model"
+    },
+    "PublicMessage": {
+      "description": "PublicMessage is the sanitized message representation served by a public\nboard (both the history API and the real-time WebSocket). It intentionally\nomits Extras: extras may contain tokens, internal identifiers or other\nsensitive machine data and must never reach anonymous visitors.",
+      "type": "object",
+      "required": [
+        "id",
+        "appid",
+        "title",
+        "message",
+        "priority",
+        "date"
+      ],
+      "properties": {
+        "appid": {
+          "description": "The id of the application whose board serves this message.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "ApplicationID",
+          "readOnly": true,
+          "example": 5
+        },
+        "date": {
+          "description": "The date the message was created.",
+          "type": "string",
+          "format": "date-time",
+          "x-go-name": "Date",
+          "readOnly": true,
+          "example": "2018-02-27T19:36:10.5045044+01:00"
+        },
+        "id": {
+          "description": "The message id.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "ID",
+          "readOnly": true,
+          "example": 25
+        },
+        "message": {
+          "description": "The message body (Markdown, HTML is not allowed).",
+          "type": "string",
+          "x-go-name": "Message",
+          "example": "**Backup** was successfully finished."
+        },
+        "priority": {
+          "description": "The priority of the message.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "Priority",
+          "example": 4
+        },
+        "title": {
+          "description": "The message title.",
+          "type": "string",
+          "x-go-name": "Title",
+          "example": "**Backup** was successfully finished."
+        }
+      },
+      "x-go-package": "github.com/gotify/server/v3/model"
+    },
+    "PublicPagedMessages": {
+      "type": "object",
+      "title": "PublicPagedMessages is a page of public board messages.",
+      "required": [
+        "paging",
+        "messages"
+      ],
+      "properties": {
+        "messages": {
+          "description": "The public messages of the page.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PublicMessage"
+          },
+          "x-go-name": "Messages",
+          "readOnly": true
+        },
+        "paging": {
+          "$ref": "#/definitions/Paging"
+        }
+      },
       "x-go-package": "github.com/gotify/server/v3/model"
     },
     "RegenerateTokenResponse": {

@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>公开告警看板</title>
+<style>
+  :root {
+    --bg: #0b1020;
+    --panel: #141b31;
+    --panel-2: #1b2440;
+    --text: #e8edff;
+    --muted: #9aa7d0;
+    --accent: #5b8cff;
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --crit: #f87171;
+    --border: #263056;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: radial-gradient(1200px 700px at 80% -10%, #1a2547 0%, var(--bg) 55%);
+    color: var(--text);
+    font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  header {
+    display: flex; align-items: center; gap: 18px;
+    padding: 18px 28px; border-bottom: 1px solid var(--border);
+    background: rgba(10, 14, 30, .72); backdrop-filter: blur(6px);
+    flex: 0 0 auto;
+  }
+  header img.app-image {
+    width: 56px; height: 56px; border-radius: 14px; object-fit: cover;
+    background: var(--panel-2); border: 1px solid var(--border);
+  }
+  .title-wrap { min-width: 0; flex: 1 1 auto; }
+  .title-wrap h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: .5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .title-wrap p { margin: 4px 0 0; color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .status {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 8px 14px; border-radius: 999px; font-size: 13px; font-weight: 600;
+    border: 1px solid var(--border); background: var(--panel); color: var(--muted);
+    flex: 0 0 auto;
+  }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+  .status.live { color: var(--ok); border-color: rgba(52,211,153,.4); }
+  .status.live .dot { background: var(--ok); box-shadow: 0 0 0 0 rgba(52,211,153,.55); animation: pulse 1.6s infinite; }
+  .status.connecting { color: var(--warn); border-color: rgba(251,191,36,.4); }
+  .status.connecting .dot { background: var(--warn); }
+  .status.dead { color: var(--crit); border-color: rgba(248,113,113,.45); }
+  .status.dead .dot { background: var(--crit); }
+  @keyframes pulse {
+    0% { box-shadow: 0 0 0 0 rgba(52,211,153,.5); }
+    70% { box-shadow: 0 0 0 10px rgba(52,211,153,0); }
+    100% { box-shadow: 0 0 0 0 rgba(52,211,153,0); }
+  }
+  main { flex: 1 1 auto; overflow-y: auto; padding: 22px 28px 40px; scroll-behavior: smooth; }
+  .empty {
+    margin-top: 12vh; text-align: center; color: var(--muted);
+  }
+  .empty .big { font-size: 54px; margin-bottom: 14px; }
+  .empty h2 { color: var(--text); font-size: 22px; margin: 0 0 8px; }
+  .msg {
+    position: relative; display: flex; gap: 16px;
+    background: linear-gradient(180deg, var(--panel) 0%, #121a30 100%);
+    border: 1px solid var(--border); border-left: 5px solid var(--accent);
+    border-radius: 14px; padding: 16px 20px; margin-bottom: 14px;
+    animation: slidein .25s ease-out;
+  }
+  @keyframes slidein { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+  .msg.p4, .msg.p5 { border-left-color: var(--crit); }
+  .msg.p3 { border-left-color: var(--warn); }
+  .msg.p1, .msg.p2 { border-left-color: #60a5fa; }
+  .msg .priority-tag {
+    flex: 0 0 auto; align-self: flex-start;
+    font-size: 12px; font-weight: 700; letter-spacing: 1px;
+    padding: 4px 9px; border-radius: 8px; margin-top: 2px;
+    background: var(--panel-2); color: var(--muted); border: 1px solid var(--border);
+  }
+  .msg.p4 .priority-tag, .msg.p5 .priority-tag { background: rgba(248,113,113,.14); color: var(--crit); border-color: rgba(248,113,113,.35); }
+  .msg.p3 .priority-tag { background: rgba(251,191,36,.13); color: var(--warn); border-color: rgba(251,191,36,.32); }
+  .msg-body { min-width: 0; flex: 1 1 auto; }
+  .msg-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .msg-title { font-size: 18px; font-weight: 700; margin: 0; word-break: break-word; }
+  .msg-date { color: var(--muted); font-size: 12.5px; margin-left: auto; white-space: nowrap; }
+  .msg-text { margin: 8px 0 0; font-size: 15.5px; line-height: 1.65; color: #d6deff; word-break: break-word; overflow-wrap: anywhere; }
+  .msg-text p { margin: 0 0 8px; }
+  .msg-text p:last-child { margin-bottom: 0; }
+  .msg-text code { background: #0c1326; border: 1px solid var(--border); border-radius: 6px; padding: 1px 6px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .92em; }
+  .msg-text pre { background: #0c1326; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; overflow-x: auto; }
+  .msg-text pre code { border: 0; padding: 0; }
+  .msg-text a { color: #8fb0ff; }
+  .banner {
+    display: none; margin: 0 28px 18px; padding: 14px 18px; border-radius: 12px;
+    background: rgba(248,113,113,.12); border: 1px solid rgba(248,113,113,.4); color: #fecaca;
+    font-size: 15px; flex: 0 0 auto;
+  }
+  .banner.show { display: block; }
+  footer { flex: 0 0 auto; padding: 10px 28px 14px; color: #5f6c99; font-size: 12px; border-top: 1px solid var(--border); display: flex; justify-content: space-between; gap: 12px; }
+  @media (max-width: 640px) {
+    header { padding: 14px 16px; gap: 12px; }
+    .title-wrap h1 { font-size: 20px; }
+    main { padding: 16px; }
+    .msg { padding: 14px; gap: 10px; }
+    .msg-date { margin-left: 0; width: 100%; }
+    footer { padding: 10px 16px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <img class="app-image" id="appImage" alt="" src="/static/defaultapp.png">
+  <div class="title-wrap">
+    <h1 id="appName">公开告警看板</h1>
+    <p id="appDesc"></p>
+  </div>
+  <div class="status connecting" id="statusPill"><span class="dot"></span><span id="statusText">连接中…</span></div>
+</header>
+<div class="banner" id="banner"></div>
+<main id="list" aria-live="polite"></main>
+<footer>
+  <span>Gotify 公开只读看板 · 匿名访问 · 不展示令牌与附加数据</span>
+  <span id="countLine"></span>
+</footer>
+
+<script>
+(function () {
+  'use strict';
+
+  var pathParts = window.location.pathname.split('/').filter(Boolean);
+  // Expected shape: /board/<token>[/...]
+  var token = pathParts[0] === 'board' && pathParts.length >= 2 ? pathParts[1] : '';
+  var base = '/board/' + encodeURIComponent(token);
+
+  var listEl = document.getElementById('list');
+  var bannerEl = document.getElementById('banner');
+  var statusPill = document.getElementById('statusPill');
+  var statusText = document.getElementById('statusText');
+  var countLine = document.getElementById('countLine');
+  var seenIds = Object.create(null);
+  var messageCount = 0;
+  var MAX_NODES = 300;
+  var ws = null;
+  var reconnectDelay = 1000;
+  var reconnectTimer = null;
+  var stopped = false;
+  var nearBottom = true;
+
+  listEl.addEventListener('scroll', function () {
+    nearBottom = listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight < 120;
+  });
+
+  function setStatus(kind, text) {
+    statusPill.className = 'status ' + kind;
+    statusText.textContent = text;
+  }
+
+  function showBanner(text) {
+    bannerEl.textContent = text;
+    bannerEl.classList.add('show');
+  }
+  function clearBanner() {
+    bannerEl.classList.remove('show');
+    bannerEl.textContent = '';
+  }
+
+  function escapeHtml(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  // Minimal, safe Markdown rendering: HTML is escaped first, then a small
+  // allow-list of inline/block constructs is applied. No raw HTML passes.
+  function renderMarkdown(src) {
+    var text = escapeHtml(src);
+    // fenced code blocks
+    text = text.replace(/```([^\n]*)\n([\s\S]*?)```/g, function (_, lang, code) {
+      return '\n<pre><code>' + code.replace(/\n$/, '') + '</code></pre>\n';
+    });
+    // inline code
+    text = text.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+    // links with http/https/mailto only
+    text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)/g,
+      '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    // bold / italic
+    text = text.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    text = text.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+    // line breaks into paragraphs
+    return text.split(/\n{2,}/).map(function (block) {
+      if (/^\s*<pre>/.test(block)) return block;
+      return '<p>' + block.replace(/\n/g, '<br>') + '</p>';
+    }).join('');
+  }
+
+  function formatDate(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return escapeHtml(iso || '');
+    try {
+      return d.toLocaleString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    } catch (e) {
+      return d.toISOString();
+    }
+  }
+
+  var PRIORITY_LABEL = { 0: 'INFO', 1: 'LOW', 2: 'LOW', 3: 'HIGH', 4: 'URGENT', 5: 'EMERGENCY' };
+
+  function messageNode(msg) {
+    var p = Math.max(0, Math.min(5, Number(msg.priority) || 0));
+    var node = document.createElement('article');
+    node.className = 'msg p' + p;
+    node.dataset.id = String(msg.id);
+
+    var tag = document.createElement('span');
+    tag.className = 'priority-tag';
+    tag.textContent = PRIORITY_LABEL[p] || ('P' + p);
+
+    var body = document.createElement('div');
+    body.className = 'msg-body';
+
+    var head = document.createElement('div');
+    head.className = 'msg-head';
+    var title = document.createElement('h2');
+    title.className = 'msg-title';
+    title.textContent = msg.title || '';
+    var date = document.createElement('span');
+    date.className = 'msg-date';
+    date.textContent = formatDate(msg.date);
+    head.appendChild(title);
+    head.appendChild(date);
+
+    var text = document.createElement('div');
+    text.className = 'msg-text';
+    text.innerHTML = renderMarkdown(msg.message || '');
+
+    body.appendChild(head);
+    body.appendChild(text);
+    node.appendChild(tag);
+    node.appendChild(body);
+    return node;
+  }
+
+  function addMessage(msg, prepend) {
+    if (!msg || seenIds[msg.id]) return false;
+    seenIds[msg.id] = true;
+    messageCount += 1;
+    var node = messageNode(msg);
+    if (prepend) {
+      listEl.insertBefore(node, listEl.firstChild);
+    } else {
+      listEl.appendChild(node);
+    }
+    while (listEl.children.length > MAX_NODES) {
+      listEl.removeChild(listEl.lastChild);
+    }
+    countLine.textContent = messageCount + ' 条公开消息';
+    if (prepend && nearBottom) {
+      listEl.scrollTop = 0;
+    }
+    return true;
+  }
+
+  function renderEmpty() {
+    if (messageCount === 0) {
+      var empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.innerHTML = '<div class="big">📡</div><h2>暂无公开消息</h2><p>该应用发布的公开告警会实时出现在这里。</p>';
+      listEl.appendChild(empty);
+    }
+  }
+
+  function clearEmpty() {
+    var e = listEl.querySelector('.empty');
+    if (e) e.remove();
+  }
+
+  function fetchJson(url) {
+    return fetch(url, { headers: { 'Accept': 'application/json' }, cache: 'no-store' })
+      .then(function (res) {
+        if (!res.ok) {
+          var err = new Error('HTTP ' + res.status);
+          err.status = res.status;
+          throw err;
+        }
+        return res.json();
+      });
+  }
+
+  function loadInfo() {
+    return fetchJson(base + '/info').then(function (info) {
+      document.getElementById('appName').textContent = info.name || '公开告警看板';
+      document.title = (info.name || '公开告警看板') + ' · 公开看板';
+      var desc = document.getElementById('appDesc');
+      desc.textContent = info.description || '';
+      desc.style.display = info.description ? '' : 'none';
+      if (info.image) {
+        document.getElementById('appImage').src = info.image;
+      }
+      clearBanner();
+      return info;
+    });
+  }
+
+  function loadHistory() {
+    return fetchJson(base + '/messages?limit=100').then(function (page) {
+      clearEmpty();
+      var msgs = (page && page.messages) || [];
+      // History is newest-first; append in reverse so the oldest of the page
+      // ends up on top after we prepend each in order.
+      for (var i = msgs.length - 1; i >= 0; i--) {
+        addMessage(msgs[i], true);
+      }
+      renderEmpty();
+    });
+  }
+
+  function connectStream() {
+    if (stopped || !token) return;
+    var proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    var url = proto + '//' + window.location.host + base + '/stream';
+    setStatus('connecting', '实时连接中…');
+    try {
+      ws = new WebSocket(url);
+    } catch (e) {
+      scheduleReconnect();
+      return;
+    }
+
+    ws.onopen = function () {
+      reconnectDelay = 1000;
+      setStatus('live', '实时连接已建立');
+      clearBanner();
+    };
+
+    ws.onmessage = function (event) {
+      var msg;
+      try { msg = JSON.parse(event.data); } catch (e) { return; }
+      clearEmpty();
+      addMessage(msg, true);
+    };
+
+    ws.onerror = function () {
+      // close handler follows; nothing to do here.
+    };
+
+    ws.onclose = function (ev) {
+      ws = null;
+      if (stopped) return;
+      // A clean 1000/1001 or abnormal close both trigger a re-check: the
+      // server closes board streams immediately on rotation/revocation and
+      // the following /info call then reports 404 for the dead address.
+      setStatus('connecting', '连接断开，正在重连…');
+      revalidateAndReconnect();
+    };
+  }
+
+  function revalidateAndReconnect() {
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    fetchJson(base + '/info').then(function () {
+      scheduleReconnect();
+    }).catch(function (err) {
+      if (err && err.status === 404) {
+        stopped = true;
+        setStatus('dead', '看板已失效');
+        showBanner('该公开看板地址已被所有者撤销或轮换，旧链接与实时连接均已失效。请向应用所有者索取新的看板地址。');
+        if (ws) { try { ws.close(); } catch (e) {} }
+        return;
+      }
+      scheduleReconnect();
+    });
+  }
+
+  function scheduleReconnect() {
+    if (stopped) return;
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(function () {
+      reconnectDelay = Math.min(reconnectDelay * 1.8, 15000);
+      connectStream();
+    }, reconnectDelay);
+  }
+
+  function boot() {
+    if (!token) {
+      setStatus('dead', '地址无效');
+      showBanner('看板地址缺少看板标识，请使用应用所有者发布的完整地址。');
+      return;
+    }
+    loadInfo().then(loadHistory).catch(function (err) {
+      if (err && err.status === 404) {
+        setStatus('dead', '看板不存在或已撤销');
+        showBanner('该公开看板不存在，或已被所有者撤销 / 轮换。请使用最新发布的看板地址。');
+        return;
+      }
+      setStatus('connecting', '加载失败，重试中…');
+      showBanner('无法加载看板数据，正在重试…');
+      setTimeout(boot, 3000);
+      return;
+    }).then(function () {
+      connectStream();
+    }).catch(function () { /* loadHistory handled above */ });
+  }
+
+  window.addEventListener('beforeunload', function () {
+    stopped = true;
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    if (ws) { try { ws.close(); } catch (e) {} }
+  });
+
+  boot();
+})();
+</script>
+</body>
+</html>

@@ -17,11 +17,12 @@ import (
 
 // The API provides a handler for a WebSocket stream API.
 type API struct {
-	clients     map[uint][]*client
-	lock        sync.RWMutex
-	pingPeriod  time.Duration
-	pongTimeout time.Duration
-	upgrader    *websocket.Upgrader
+	clients      map[uint][]*client
+	boardClients map[uint][]*boardClient
+	lock         sync.RWMutex
+	pingPeriod   time.Duration
+	pongTimeout  time.Duration
+	upgrader     *websocket.Upgrader
 }
 
 // New creates a new instance of API.
@@ -30,10 +31,11 @@ type API struct {
 // pong command.
 func New(pingPeriod, pongTimeout time.Duration, allowedWebSocketOrigins []string) *API {
 	return &API{
-		clients:     make(map[uint][]*client),
-		pingPeriod:  pingPeriod,
-		pongTimeout: pingPeriod + pongTimeout,
-		upgrader:    newUpgrader(allowedWebSocketOrigins),
+		clients:      make(map[uint][]*client),
+		boardClients: make(map[uint][]*boardClient),
+		pingPeriod:   pingPeriod,
+		pongTimeout:  pingPeriod + pongTimeout,
+		upgrader:     newUpgrader(allowedWebSocketOrigins),
 	}
 }
 
@@ -172,6 +174,15 @@ func (a *API) Close() {
 	}
 	for k := range a.clients {
 		delete(a.clients, k)
+	}
+
+	for _, boardClients := range a.boardClients {
+		for _, client := range boardClients {
+			client.Close()
+		}
+	}
+	for k := range a.boardClients {
+		delete(a.boardClients, k)
 	}
 }
 

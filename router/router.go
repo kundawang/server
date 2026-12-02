@@ -97,7 +97,7 @@ func Create(db *database.GormDatabase, vInfo *model.VersionInfo, conf *config.Co
 		LocalAuthEnabled: conf.LocalAuthEnabled,
 		CrossOrigin:      http.NewCrossOriginProtection(),
 	}
-	messageHandler := api.MessageAPI{Notifier: streamHandler, DB: db}
+	messageHandler := api.MessageAPI{Notifier: streamHandler, DB: db, BoardNotifier: streamHandler}
 	healthHandler := api.HealthAPI{DB: db}
 	clientHandler := api.ClientAPI{
 		DB:            db,
@@ -108,6 +108,8 @@ func Create(db *database.GormDatabase, vInfo *model.VersionInfo, conf *config.Co
 		DB:       db,
 		ImageDir: conf.UploadedImagesDir,
 	}
+	publicBoardHandler := api.PublicBoardAPI{DB: db, Streams: streamHandler}
+	boardAdminHandler := api.BoardAdminAPI{DB: db, Streams: streamHandler}
 	sessionHandler := api.SessionAPI{DB: db, NotifyDeleted: streamHandler.NotifyDeletedClient, SecureCookie: conf.Server.SecureCookie, LocalAuthEnabled: conf.LocalAuthEnabled}
 	userChangeNotifier := new(api.UserChangeNotifier)
 	userHandler := api.UserAPI{DB: db, PasswordStrength: conf.PassStrength, UserChangeNotifier: userChangeNotifier, Registration: conf.Registration}
@@ -209,6 +211,14 @@ func Create(db *database.GormDatabase, vInfo *model.VersionInfo, conf *config.Co
 
 	g.Group("/").Use(authentication.RequireApplicationOrClient).POST("/message", messageHandler.CreateMessage)
 
+	// Public read-only boards. The :token is an unguessable capability issued
+	// by the application owner; these routes deliberately require no Gotify
+	// authentication and only expose sanitized data of the one board's app.
+	g.GET("/board/:token", publicBoardHandler.BoardPage)
+	g.GET("/board/:token/info", publicBoardHandler.BoardInfo)
+	g.GET("/board/:token/messages", publicBoardHandler.BoardMessages)
+	g.GET("/board/:token/stream", publicBoardHandler.BoardStream)
+
 	if conf.MCP.Enabled {
 		mcpHandler := api.NewMCP(&messageHandler, vInfo.Version)
 		g.Match([]string{http.MethodGet, http.MethodPost, http.MethodDelete}, "/mcp", authentication.RequireApplicationToken, mcpHandler.Handle)
@@ -229,6 +239,14 @@ func Create(db *database.GormDatabase, vInfo *model.VersionInfo, conf *config.Co
 			{
 				tokenMessage.GET("", messageHandler.GetMessagesWithApplication)
 				tokenMessage.DELETE("", messageHandler.DeleteMessageWithApplication)
+			}
+
+			board := app.Group("/:id/board")
+			{
+				board.GET("", boardAdminHandler.GetBoard)
+				board.POST("/publish", boardAdminHandler.PublishBoard)
+				board.POST("/rotate", boardAdminHandler.RotateBoard)
+				board.DELETE("", boardAdminHandler.RevokeBoard)
 			}
 		}
 
@@ -274,6 +292,10 @@ func Create(db *database.GormDatabase, vInfo *model.VersionInfo, conf *config.Co
 
 var tokenRegexp = regexp.MustCompile("token=[^&]+")
 
+// boardTokenRegexp masks the capability token segment of public board URLs in
+// access logs (e.g. /board/pb_xxx/stream -> /board/[masked]/stream).
+var boardTokenRegexp = regexp.MustCompile(`(/board/)[^/]+`)
+
 func accessLogger() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
@@ -292,6 +314,7 @@ func accessLogger() gin.HandlerFunc {
 			path = path + "?" + rawQuery
 		}
 		path = tokenRegexp.ReplaceAllString(path, "token=[masked]")
+		path = boardTokenRegexp.ReplaceAllString(path, "${1}[masked]")
 
 		latency := time.Since(start)
 		if latency > time.Minute {

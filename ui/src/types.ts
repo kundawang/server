@@ -11,6 +11,14 @@ export interface IApplication {
     createdAt: string;
 }
 
+export interface IPublicBoardStatus {
+    published: boolean;
+    token?: string;
+    url?: string;
+    messagesUrl?: string;
+    streamUrl?: string;
+}
+
 export interface IClient {
     id: number;
     token: string;
