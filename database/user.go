@@ -66,17 +66,32 @@ func (d *GormDatabase) GetUsers() ([]*model.User, error) {
 
 // DeleteUserByID deletes a user by its id.
 func (d *GormDatabase) DeleteUserByID(id uint) error {
-	apps, _ := d.GetApplicationsByUser(id)
+	apps, err := d.GetApplicationsByUser(id)
+	if err != nil {
+		return err
+	}
 	for _, app := range apps {
-		d.DeleteApplicationByID(app.ID)
+		if err := d.DeleteApplicationByID(app.ID); err != nil {
+			return err
+		}
 	}
-	clients, _ := d.GetClientsByUser(id)
+	clients, err := d.GetClientsByUser(id)
+	if err != nil {
+		return err
+	}
 	for _, client := range clients {
-		d.DeleteClientByID(client.ID)
+		if err := d.DeleteClientByID(client.ID); err != nil {
+			return err
+		}
 	}
-	pluginConfs, _ := d.GetPluginConfByUser(id)
+	pluginConfs, err := d.GetPluginConfByUser(id)
+	if err != nil {
+		return err
+	}
 	for _, conf := range pluginConfs {
-		d.DeletePluginConfByID(conf.ID)
+		if err := d.DeletePluginConfByID(conf.ID); err != nil {
+			return err
+		}
 	}
 	return d.DB.Where("id = ?", id).Delete(&model.User{}).Error
 }

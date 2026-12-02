@@ -56,6 +56,11 @@ type Server struct {
 type Database struct {
 	Dialect    string
 	Connection string
+	// MessagesDialect and MessagesConnection optionally point messages to a
+	// second database. When MessagesConnection is empty, messages are stored
+	// in the main database as before.
+	MessagesDialect    string
+	MessagesConnection string
 }
 
 type DefaultUser struct {
@@ -180,6 +185,8 @@ func Get() (*Configuration, []FutureLog) {
 
 	add(parseString(&c.Database.Dialect, EnvDatabaseDialect))
 	add(parseString(&c.Database.Connection, EnvDatabaseConnection))
+	add(parseString(&c.Database.MessagesDialect, EnvDatabaseMessagesDialect))
+	add(parseString(&c.Database.MessagesConnection, EnvDatabaseMessagesConnection))
 
 	add(parseString(&c.DefaultUser.Name, EnvDefaultUserName))
 	add(parseString(&c.DefaultUser.Pass, EnvDefaultUserPass))

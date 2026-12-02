@@ -55,8 +55,15 @@ func (d *GormDatabase) CreateApplication(application *model.Application) error {
 }
 
 // DeleteApplicationByID deletes an application by its id.
+//
+// When messages are stored in a separate database, the messages belonging to
+// the application are removed before the application row. If message deletion
+// fails the application is left untouched, so a cross-database failure cannot
+// leave orphaned messages that are still reachable through the application.
 func (d *GormDatabase) DeleteApplicationByID(id uint) error {
-	d.DeleteMessagesByApplication(id)
+	if err := d.DeleteMessagesByApplication(id); err != nil {
+		return err
+	}
 	return d.DB.Where("id = ?", id).Delete(&model.Application{}).Error
 }
 

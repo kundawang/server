@@ -41,6 +41,27 @@ func TestConfigEnv(t *testing.T) {
 	assert.True(t, conf.MCP.Enabled, "should enable mcp by default")
 }
 
+func TestMessagesDatabaseDefaultsToMainDatabase(t *testing.T) {
+	mode.Set(mode.TestDev)
+	t.Setenv(EnvDatabaseConnection, "data/gotify.db")
+
+	conf, _ := Get()
+	assert.Equal(t, "data/gotify.db", conf.Database.Connection)
+	assert.Empty(t, conf.Database.MessagesConnection, "separate message database must be off by default")
+	assert.Empty(t, conf.Database.MessagesDialect)
+}
+
+func TestMessagesDatabaseConfiguration(t *testing.T) {
+	mode.Set(mode.TestDev)
+	t.Setenv(EnvDatabaseMessagesDialect, "sqlite3")
+	t.Setenv(EnvDatabaseMessagesConnection, "data/gotify-messages.db")
+
+	conf, _ := Get()
+	assert.Equal(t, "sqlite3", conf.Database.MessagesDialect)
+	assert.Equal(t, "data/gotify-messages.db", conf.Database.MessagesConnection)
+	assert.Equal(t, "data/gotify.db", conf.Database.Connection, "main database keeps its default")
+}
+
 func TestLocalAuthDisabled(t *testing.T) {
 	tests := []struct {
 		name   string
