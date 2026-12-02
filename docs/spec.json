@@ -2245,7 +2245,7 @@
             "basicAuth": []
           }
         ],
-        "description": "With enabled registration: non admin users can be created without authentication.\nWith disabled registrations: users can only be created by admin users with an elevated session.\n\nRequires elevated authentication.",
+        "description": "With enabled registration: non admin users can be created without authentication.\nWhen an administrator-maintained registration allowlist is configured, anonymous registration is limited to names matching an allowlist entry after case and Unicode normalization; each allowlisted name can be created once.\nWith disabled registrations: users can only be created by admin users with an elevated session.\n\nRequires elevated authentication.",
         "consumes": [
           "application/json"
         ],

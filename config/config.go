@@ -1,9 +1,11 @@
 package config
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 
+	"github.com/gotify/server/v3/registration"
 	"github.com/rs/zerolog"
 )
 
@@ -90,10 +92,15 @@ type Configuration struct {
 	UploadedImagesDir string
 	PluginsDir        string
 	Registration      bool
-	LocalAuthEnabled  bool
-	OIDC              OIDC
-	MCP               MCP
-	NoColor           string
+	// RegistrationAllowlist is the administrator-maintained list of usernames
+	// that may register anonymously when Registration is enabled. Entries are
+	// matched after case and Unicode normalization; an empty list means that
+	// registration is open to everyone.
+	RegistrationAllowlist []string
+	LocalAuthEnabled      bool
+	OIDC                  OIDC
+	MCP                   MCP
+	NoColor               string
 }
 
 // Get returns the configuration extracted from env variables.
@@ -188,6 +195,7 @@ func Get() (*Configuration, []FutureLog) {
 	add(parseString(&c.UploadedImagesDir, EnvUploadedImagesDir))
 	add(parseString(&c.PluginsDir, EnvPluginsDir))
 	add(parseBool(&c.Registration, EnvRegistration))
+	add(parseList(&c.RegistrationAllowlist, EnvRegistrationAllowlist))
 	add(parseBool(&c.MCP.Enabled, EnvMCPEnabled))
 	add(parseBool(&c.LocalAuthEnabled, EnvLocalAuthEnabled))
 
@@ -216,6 +224,9 @@ func Get() (*Configuration, []FutureLog) {
 	}
 	if c.Registration && !c.LocalAuthEnabled {
 		logs = append(logs, futureFatal("registration requires local authentication to be enabled"))
+	}
+	if _, err := registration.New(c.RegistrationAllowlist); err != nil {
+		logs = append(logs, futureFatal(fmt.Sprintf("invalid registration allowlist: %s", err.Error())))
 	}
 	return c, logs
 }

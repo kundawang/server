@@ -10,6 +10,8 @@ import (
 	"github.com/gotify/server/v3/auth"
 	"github.com/gotify/server/v3/auth/password"
 	"github.com/gotify/server/v3/model"
+	"github.com/gotify/server/v3/registration"
+	"gorm.io/gorm"
 )
 
 // The UserDatabase interface for encapsulating database access.
@@ -63,6 +65,12 @@ type UserAPI struct {
 	PasswordStrength   int
 	UserChangeNotifier *UserChangeNotifier
 	Registration       bool
+	// RegistrationAllowlist optionally restricts anonymous registration to
+	// the administrator-maintained pre-approved usernames. A nil or empty
+	// allowlist leaves registration open (when Registration is enabled).
+	// It is only consulted for unauthenticated registration requests;
+	// authenticated admin creation and OIDC registration bypass it.
+	RegistrationAllowlist *registration.Allowlist
 }
 
 // GetUsers returns all the users
@@ -153,6 +161,9 @@ func (a *UserAPI) GetCurrentUser(ctx *gin.Context) {
 // Create a user.
 //
 // With enabled registration: non admin users can be created without authentication.
+// When an administrator-maintained registration allowlist is configured, anonymous
+// registration is limited to names matching an allowlist entry after case and
+// Unicode normalization; each allowlisted name can be created once.
 // With disabled registrations: users can only be created by admin users with an elevated session.
 //
 // Requires elevated authentication.
@@ -187,53 +198,124 @@ func (a *UserAPI) GetCurrentUser(ctx *gin.Context) {
 //	        $ref: "#/definitions/Error"
 func (a *UserAPI) CreateUser(ctx *gin.Context) {
 	user := model.CreateUserExternal{}
-	if err := ctx.Bind(&user); err == nil {
-		if err := password.ValidateNewPassword(user.Pass); err != nil {
-			ctx.AbortWithError(http.StatusBadRequest, err)
+	// Bind aborts the request with 400 for malformed bodies or validation
+	// errors, so a bind failure only needs to stop handling.
+	if err := ctx.Bind(&user); err != nil {
+		return
+	}
+	if err := password.ValidateNewPassword(user.Pass); err != nil {
+		ctx.AbortWithError(http.StatusBadRequest, err)
+		return
+	}
+	pw, err := password.CreatePassword(user.Pass, a.PasswordStrength)
+	if err != nil {
+		ctx.AbortWithError(http.StatusInternalServerError, fmt.Errorf("failed to prepare password: %s", err))
+		return
+	}
+	internal := &model.User{
+		Name:  user.Name,
+		Admin: user.Admin,
+		Pass:  pw,
+	}
+
+	// The auth middleware guarantees authenticated requests to be elevated admins.
+	// Only unauthenticated requests are limited to the registration checks.
+	anonymous := auth.TryGetUserID(ctx) == nil
+	if anonymous {
+		if !a.Registration {
+			ctx.AbortWithError(http.StatusUnauthorized, errors.New("you are not allowed to access this api"))
 			return
 		}
-		pw, err := password.CreatePassword(user.Pass, a.PasswordStrength)
+		if internal.Admin {
+			ctx.AbortWithError(http.StatusUnauthorized, errors.New("you are not allowed to create an admin user"))
+			return
+		}
+	}
+
+	// The allowlist only gates anonymous registration. Authenticated admin
+	// creation follows the regular user creation policy and never touches the
+	// allowlist slots.
+	var lease *registration.Lease
+	if anonymous && a.RegistrationAllowlist != nil && a.RegistrationAllowlist.Len() > 0 {
+		lease, err = a.RegistrationAllowlist.Acquire(internal.Name)
 		if err != nil {
-			ctx.AbortWithError(http.StatusInternalServerError, fmt.Errorf("failed to prepare password: %s", err))
+			switch {
+			case errors.Is(err, registration.ErrNotApproved):
+				// Generic message: never reveal the configured allowlist.
+				ctx.AbortWithError(http.StatusForbidden, errors.New("registration is restricted to pre-approved usernames"))
+			case errors.Is(err, registration.ErrSlotUnavailable):
+				ctx.AbortWithError(http.StatusBadRequest, errors.New("username already exists"))
+			default:
+				ctx.AbortWithError(http.StatusInternalServerError, err)
+			}
 			return
 		}
-		internal := &model.User{
-			Name:  user.Name,
-			Admin: user.Admin,
-			Pass:  pw,
-		}
+		// Released automatically on every path that does not commit the slot.
+		defer lease.Release()
+	}
 
-		// The auth middleware guarantees authenticated requests to be elevated admins.
-		// Only unauthenticated requests are limited to the registration checks.
-		if auth.TryGetUserID(ctx) == nil {
-			if !a.Registration {
-				ctx.AbortWithError(http.StatusUnauthorized, errors.New("you are not allowed to access this api"))
-				return
-			}
-			if internal.Admin {
-				ctx.AbortWithError(http.StatusUnauthorized, errors.New("you are not allowed to create an admin user"))
-				return
-			}
-		}
+	existingUser, err := a.DB.GetUserByName(internal.Name)
+	if success := successOrAbort(ctx, 500, err); !success {
+		return
+	}
 
-		existingUser, err := a.DB.GetUserByName(internal.Name)
+	if existingUser != nil {
+		ctx.AbortWithError(400, errors.New("username already exists"))
+		return
+	}
+
+	// Allowlist matching is canonical (case and Unicode normalization), so a
+	// case/normalization variant of an account that already exists must not
+	// slip past the exact-name lookup when the database collation treats the
+	// raw names as distinct.
+	if lease != nil {
+		canonicalExists, err := a.canonicalUsernameExists(internal.Name)
 		if success := successOrAbort(ctx, 500, err); !success {
 			return
 		}
-
-		if existingUser == nil {
-			if success := successOrAbort(ctx, 500, a.DB.CreateUser(internal)); !success {
-				return
-			}
-			if err := a.UserChangeNotifier.fireUserAdded(internal.ID); err != nil {
-				ctx.AbortWithError(500, err)
-				return
-			}
-			ctx.JSON(200, toExternalUser(internal))
-		} else {
+		if canonicalExists {
 			ctx.AbortWithError(400, errors.New("username already exists"))
+			return
 		}
 	}
+
+	if err := a.DB.CreateUser(internal); err != nil {
+		// The unique index on users.name is the durable backstop for races
+		// (for example an admin creating the same name concurrently).
+		if errors.Is(err, gorm.ErrDuplicatedKey) {
+			ctx.AbortWithError(400, errors.New("username already exists"))
+			return
+		}
+		ctx.AbortWithError(http.StatusInternalServerError, err)
+		return
+	}
+
+	// The allowlist quota is consumed only after the account was created.
+	if lease != nil {
+		lease.Commit()
+	}
+	if err := a.UserChangeNotifier.fireUserAdded(internal.ID); err != nil {
+		ctx.AbortWithError(500, err)
+		return
+	}
+	ctx.JSON(200, toExternalUser(internal))
+}
+
+// canonicalUsernameExists reports whether any stored user name canonicalizes to
+// the same key as name. It is used for allowlist registration so that
+// case/Unicode variants of existing accounts are rejected.
+func (a *UserAPI) canonicalUsernameExists(name string) (bool, error) {
+	users, err := a.DB.GetUsers()
+	if err != nil {
+		return false, err
+	}
+	key := registration.Canonical(name)
+	for _, existing := range users {
+		if registration.Canonical(existing.Name) == key {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // GetUserByID returns the user by id

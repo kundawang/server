@@ -20,6 +20,7 @@ import (
 	gerror "github.com/gotify/server/v3/error"
 	"github.com/gotify/server/v3/model"
 	"github.com/gotify/server/v3/plugin"
+	"github.com/gotify/server/v3/registration"
 	"github.com/gotify/server/v3/ui"
 	"github.com/rs/zerolog/log"
 )
@@ -110,7 +111,20 @@ func Create(db *database.GormDatabase, vInfo *model.VersionInfo, conf *config.Co
 	}
 	sessionHandler := api.SessionAPI{DB: db, NotifyDeleted: streamHandler.NotifyDeletedClient, SecureCookie: conf.Server.SecureCookie, LocalAuthEnabled: conf.LocalAuthEnabled}
 	userChangeNotifier := new(api.UserChangeNotifier)
-	userHandler := api.UserAPI{DB: db, PasswordStrength: conf.PassStrength, UserChangeNotifier: userChangeNotifier, Registration: conf.Registration}
+	registrationAllowlist, err := registration.New(conf.RegistrationAllowlist)
+	if err != nil {
+		// config.Get rejects invalid allowlist configuration with a fatal
+		// log before the server starts; this is a defensive guard for callers
+		// that construct the configuration directly.
+		panic(fmt.Sprintf("invalid registration allowlist configuration: %s", err))
+	}
+	userHandler := api.UserAPI{
+		DB:                    db,
+		PasswordStrength:      conf.PassStrength,
+		UserChangeNotifier:    userChangeNotifier,
+		Registration:          conf.Registration,
+		RegistrationAllowlist: registrationAllowlist,
+	}
 
 	pluginManager, err := plugin.NewManager(db, conf.PluginsDir, g.Group("/plugin/:id/custom/"), streamHandler)
 	if err != nil {

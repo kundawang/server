@@ -33,6 +33,7 @@ const (
 	EnvUploadedImagesDir                = "GOTIFY_UPLOADEDIMAGESDIR"
 	EnvPluginsDir                       = "GOTIFY_PLUGINSDIR"
 	EnvRegistration                     = "GOTIFY_REGISTRATION"
+	EnvRegistrationAllowlist            = "GOTIFY_REGISTRATION_ALLOWLIST"
 	EnvMCPEnabled                       = "GOTIFY_MCP_ENABLED"
 	EnvLocalAuthEnabled                 = "GOTIFY_LOCALAUTH_ENABLED"
 	EnvOIDCEnabled                      = "GOTIFY_OIDC_ENABLED"
