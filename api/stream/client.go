@@ -4,7 +4,6 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/gotify/server/v3/model"
 	"github.com/rs/zerolog/log"
 )
 
@@ -23,17 +22,21 @@ var writeJSON = func(conn *websocket.Conn, v any) error {
 type client struct {
 	conn    *websocket.Conn
 	onClose func(*client)
-	write   chan *model.MessageExternal
-	closed  chan struct{}
-	userID  uint
-	token   string
-	once    once
+	// write carries the JSON payloads to send to this connection. Message
+	// events are *model.MessageExternal (the historical wire shape), while
+	// retraction events are *model.MessageRetractionExternal which carry a
+	// type discriminator.
+	write  chan any
+	closed chan struct{}
+	userID uint
+	token  string
+	once   once
 }
 
 func newClient(conn *websocket.Conn, userID uint, token string, onClose func(*client)) *client {
 	return &client{
 		conn:    conn,
-		write:   make(chan *model.MessageExternal, 1),
+		write:   make(chan any, 8),
 		closed:  make(chan struct{}),
 		userID:  userID,
 		token:   token,

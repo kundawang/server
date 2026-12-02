@@ -1,6 +1,7 @@
 import {reaction} from 'mobx';
 import * as Notifications from './snack/browserNotification';
 import {StoreMapping} from './stores';
+import {isRetraction} from './message/WebSocketStore';
 
 const AUDIO_REPEAT_DELAY = 1000;
 
@@ -19,17 +20,26 @@ export const registerReactions = (stores: StoreMapping) => {
     let lastAudio = 0;
 
     const loadAll = () => {
-        stores.wsStore.listen((message) => {
-            stores.messagesStore.publishSingleMessage(message);
-            Notifications.notifyNewMessage(message);
-            if (message.priority >= 4 && Date.now() > lastAudio + AUDIO_REPEAT_DELAY) {
-                lastAudio = Date.now();
+        stores.wsStore.listen(
+            (event) => {
+                if (isRetraction(event)) {
+                    stores.messagesStore.removeRetracted(event.id, event.cursor);
+                    return;
+                }
+                stores.messagesStore.publishSingleMessage(event);
+                Notifications.notifyNewMessage(event);
+                if (event.priority >= 4 && Date.now() > lastAudio + AUDIO_REPEAT_DELAY) {
+                    lastAudio = Date.now();
 
-                audio ??= new Audio('static/notification.ogg');
-                audio.currentTime = 0;
-                audio.play();
-            }
-        });
+                    audio ??= new Audio('static/notification.ogg');
+                    audio.currentTime = 0;
+                    audio.play();
+                }
+            },
+            // Catch up on messages that were retracted while the WebSocket was
+            // disconnected. Runs on every (re)connect.
+            () => stores.messagesStore.syncRetractions()
+        );
         stores.appStore.refresh();
     };
 

@@ -81,12 +81,28 @@ func (a *API) NotifyDeletedClient(userID uint, token string) {
 
 // Notify notifies the clients with the given userID that a new messages was created.
 func (a *API) Notify(userID uint, msg *model.MessageExternal) {
+	a.dispatch(userID, msg)
+}
+
+// NotifyRetracted notifies the clients with the given userID that a message was
+// retracted. The event has a dedicated type discriminator and deliberately
+// contains no message content, so the original body is never sent again.
+func (a *API) NotifyRetracted(userID uint, retraction *model.MessageRetractionExternal) {
+	if retraction == nil {
+		return
+	}
+	a.dispatch(userID, retraction)
+}
+
+// dispatch enqueues a payload for every connection registered to the user. A
+// slow or closing connection must never block the broadcast to the others.
+func (a *API) dispatch(userID uint, payload any) {
 	a.lock.RLock()
 	defer a.lock.RUnlock()
 	if clients, ok := a.clients[userID]; ok {
 		for _, c := range clients {
 			select {
-			case c.write <- msg:
+			case c.write <- payload:
 			case <-c.closed:
 			}
 		}
@@ -116,7 +132,12 @@ func (a *API) register(client *client) {
 // for read and writes.
 // swagger:operation GET /stream message streamMessages
 //
-// Websocket, return newly created messages.
+// Websocket, return newly created messages and message retractions.
+//
+// Regular message events have the Message shape. Retraction events have a
+// "type" field set to "message_retracted" and contain only the message id, the
+// application id, the retraction time and a monotonically increasing cursor;
+// they never contain the original message content.
 //
 //	---
 //	schema: ws, wss

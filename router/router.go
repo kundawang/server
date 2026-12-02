@@ -97,7 +97,7 @@ func Create(db *database.GormDatabase, vInfo *model.VersionInfo, conf *config.Co
 		LocalAuthEnabled: conf.LocalAuthEnabled,
 		CrossOrigin:      http.NewCrossOriginProtection(),
 	}
-	messageHandler := api.MessageAPI{Notifier: streamHandler, DB: db}
+	messageHandler := api.MessageAPI{Notifier: streamHandler, RetractionNotify: streamHandler, DB: db}
 	healthHandler := api.HealthAPI{DB: db}
 	clientHandler := api.ClientAPI{
 		DB:            db,
@@ -243,7 +243,9 @@ func Create(db *database.GormDatabase, vInfo *model.VersionInfo, conf *config.Co
 		{
 			message.GET("", messageHandler.GetMessages)
 			message.DELETE("", messageHandler.DeleteMessages)
+			message.GET("/retraction", messageHandler.GetMessageRetractions)
 			message.DELETE("/:id", messageHandler.DeleteMessage)
+			message.POST("/:id/retract", messageHandler.RetractMessage)
 		}
 
 		clientAuth.GET("/stream", streamHandler.Handle)

@@ -456,6 +456,61 @@ func TestMultipleClients(t *testing.T) {
 	expectNoMessage(userThree...)
 }
 
+func TestNotifyRetracted(t *testing.T) {
+	mode.Set(mode.TestDev)
+	defer leaktest.Check(t)()
+
+	userIDs := []uint{1, 1, 2}
+	tokens := []string{"1-1", "1-2", "2-1"}
+	i := 0
+	server, api := bootTestServer(func(context *gin.Context) {
+		auth.RegisterClient(context, &model.Client{UserID: userIDs[i], Token: tokens[i]})
+		i++
+	})
+	defer server.Close()
+	defer api.Close()
+
+	wsURL := wsURL(server.URL)
+	first := rawClient(t, wsURL)
+	defer first.conn.Close()
+	second := rawClient(t, wsURL)
+	defer second.conn.Close()
+	otherUser := rawClient(t, wsURL)
+	defer otherUser.conn.Close()
+
+	waitForConnectedClients(api, 3)
+
+	event := &model.MessageRetractionExternal{
+		Type:          model.MessageRetractedEventType,
+		ID:            42,
+		ApplicationID: 7,
+		RetractedAt:   time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+		Cursor:        3,
+	}
+	api.NotifyRetracted(1, event)
+
+	first.expectPayload(event)
+	second.expectPayload(event)
+	otherUser.expectNoPayload()
+}
+
+func TestNotifyRetractedDoesNotPanicOnClosedClient(t *testing.T) {
+	mode.Set(mode.TestDev)
+	defer leaktest.Check(t)()
+
+	server, api := bootTestServer(staticUserID())
+	defer server.Close()
+	defer api.Close()
+
+	ws, _, err := websocket.DefaultDialer.Dial(wsURL(server.URL), nil)
+	assert.Nil(t, err)
+	defer ws.Close()
+
+	waitForConnectedClients(api, 1)
+	clients(api, 1)[0].Close()
+	api.NotifyRetracted(1, &model.MessageRetractionExternal{Type: model.MessageRetractedEventType, ID: 1})
+}
+
 func Test_sameOrigin_returnsTrue(t *testing.T) {
 	mode.Set(mode.Prod)
 	req := httptest.NewRequest("GET", "http://example.com/stream", nil)
@@ -572,9 +627,50 @@ func createClient(t *testing.T, url string) *testingClient {
 	return &testingClient{conn: ws, readMessage: readMessages, t: t}
 }
 
+// rawClient is a testingClient whose incoming frames are kept as raw JSON, so
+// tests can assert on the wire shape of typed events.
+func rawClient(t *testing.T, url string) *testingClient {
+	ws, _, err := websocket.DefaultDialer.Dial(url, nil)
+	assert.Nil(t, err)
+
+	payloads := make(chan []byte, 8)
+	client := &testingClient{conn: ws, readMessage: make(chan model.MessageExternal), readPayload: payloads, t: t}
+	go func() {
+		for {
+			_, payload, err := ws.ReadMessage()
+			if err != nil {
+				return
+			}
+			payloads <- append([]byte(nil), payload...)
+		}
+	}()
+	return client
+}
+
+func (c *testingClient) expectPayload(expected *model.MessageRetractionExternal) {
+	select {
+	case <-time.After(500 * time.Millisecond):
+		assert.Fail(c.t, "Expected payload but none was send :(")
+	case payload := <-c.readPayload:
+		expectedJSON, err := json.Marshal(expected)
+		assert.Nil(c.t, err)
+		assert.JSONEq(c.t, string(expectedJSON), string(payload))
+	}
+}
+
+func (c *testingClient) expectNoPayload() {
+	select {
+	case <-time.After(50 * time.Millisecond):
+		// no payload == as expected
+	case payload := <-c.readPayload:
+		assert.Fail(c.t, "Expected NO payload but there was one :(", string(payload))
+	}
+}
+
 type testingClient struct {
 	conn        *websocket.Conn
 	readMessage chan model.MessageExternal
+	readPayload chan []byte
 	t           *testing.T
 }
 

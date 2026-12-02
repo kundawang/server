@@ -1,8 +1,10 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +30,7 @@ type MessageSuite struct {
 	ctx             *gin.Context
 	recorder        *httptest.ResponseRecorder
 	notifiedMessage *model.MessageExternal
+	notifications   []*model.MessageRetractionExternal
 }
 
 func (s *MessageSuite) BeforeTest(suiteName, testName string) {
@@ -37,7 +40,8 @@ func (s *MessageSuite) BeforeTest(suiteName, testName string) {
 	s.ctx.Request = httptest.NewRequest("GET", "/irrelevant", nil)
 	s.db = testdb.NewDB(s.T())
 	s.notifiedMessage = nil
-	s.a = &MessageAPI{DB: s.db, Notifier: s}
+	s.notifications = nil
+	s.a = &MessageAPI{DB: s.db, Notifier: s, RetractionNotify: s}
 }
 
 func (s *MessageSuite) AfterTest(string, string) {
@@ -46,6 +50,10 @@ func (s *MessageSuite) AfterTest(string, string) {
 
 func (s *MessageSuite) Notify(userID uint, msg *model.MessageExternal) {
 	s.notifiedMessage = msg
+}
+
+func (s *MessageSuite) NotifyRetracted(userID uint, retraction *model.MessageRetractionExternal) {
+	s.notifications = append(s.notifications, retraction)
 }
 
 func (s *MessageSuite) Test_ensureCorrectJsonRepresentation() {
@@ -266,6 +274,151 @@ func (s *MessageSuite) Test_DeleteMessage() {
 
 	assert.Equal(s.T(), 200, s.recorder.Code)
 	s.db.AssertMessageNotExist(50)
+	if assert.Len(s.T(), s.notifications, 1) {
+		event := s.notifications[0]
+		assert.Equal(s.T(), model.MessageRetractedEventType, event.Type)
+		assert.Equal(s.T(), uint(50), event.ID)
+		assert.Equal(s.T(), uint(1), event.ApplicationID)
+		assert.NotZero(s.T(), event.Cursor)
+	}
+}
+
+func (s *MessageSuite) Test_DeleteMessage_isIdempotent() {
+	s.db.User(6).App(1).Message(50)
+
+	test.WithUser(s.ctx, 6)
+	s.ctx.Params = gin.Params{{Key: "id", Value: "50"}}
+	s.a.DeleteMessage(s.ctx)
+	first := s.recorder.Body.String()
+
+	s.recorder = httptest.NewRecorder()
+	s.ctx, _ = gin.CreateTestContext(s.recorder)
+	s.ctx.Request = httptest.NewRequest("DELETE", "/message/50", nil)
+	test.WithUser(s.ctx, 6)
+	s.ctx.Params = gin.Params{{Key: "id", Value: "50"}}
+	s.a.DeleteMessage(s.ctx)
+
+	assert.Equal(s.T(), 200, s.recorder.Code)
+	assert.JSONEq(s.T(), first, s.recorder.Body.String())
+	assert.Len(s.T(), s.notifications, 1, "repeated retraction must not emit another event")
+}
+
+func (s *MessageSuite) Test_RetractMessage_withPostEndpoint() {
+	s.db.User(6).App(1).Message(50)
+
+	test.WithUser(s.ctx, 6)
+	s.ctx.Params = gin.Params{{Key: "id", Value: "50"}}
+	s.a.RetractMessage(s.ctx)
+
+	assert.Equal(s.T(), 200, s.recorder.Code)
+	s.db.AssertMessageNotExist(50)
+	assert.Len(s.T(), s.notifications, 1)
+}
+
+func (s *MessageSuite) Test_RetractMessage_doesNotExposeOriginalContent() {
+	s.db.User(6).App(1)
+	s.db.CreateMessage(&model.Message{ID: 50, ApplicationID: 1, Message: "secret customer data", Title: "secret title", Priority: 3})
+
+	test.WithUser(s.ctx, 6)
+	s.ctx.Params = gin.Params{{Key: "id", Value: "50"}}
+	s.a.RetractMessage(s.ctx)
+
+	assert.Equal(s.T(), 200, s.recorder.Code)
+	body := s.recorder.Body.String()
+	assert.NotContains(s.T(), body, "secret")
+	if assert.Len(s.T(), s.notifications, 1) {
+		assert.NotContains(s.T(), s.notifications[0].Type, "secret")
+	}
+}
+
+func (s *MessageSuite) Test_RetractMessage_otherUserCannotRetract() {
+	s.db.User(1).App(10).Message(100)
+	s.db.User(2)
+
+	test.WithUser(s.ctx, 2)
+	s.ctx.Params = gin.Params{{Key: "id", Value: "100"}}
+	s.a.RetractMessage(s.ctx)
+
+	assert.Equal(s.T(), 404, s.recorder.Code)
+	s.db.AssertMessageExist(100)
+	assert.Empty(s.T(), s.notifications)
+}
+
+func (s *MessageSuite) Test_RetractMessage_unknownID_404() {
+	s.db.User(1).App(5).Message(55)
+
+	test.WithUser(s.ctx, 1)
+	s.ctx.Params = gin.Params{{Key: "id", Value: "1"}}
+	s.a.RetractMessage(s.ctx)
+
+	assert.Equal(s.T(), 404, s.recorder.Code)
+	assert.Empty(s.T(), s.notifications)
+}
+
+func (s *MessageSuite) Test_GetMessageRetractions_returnsOwnFeed() {
+	s.db.User(6).App(1).Message(50).Message(51)
+	s.db.User(7).App(2).Message(60)
+
+	test.WithUser(s.ctx, 6)
+	s.ctx.Params = gin.Params{{Key: "id", Value: "50"}}
+	s.a.RetractMessage(s.ctx)
+	s.recorder = httptest.NewRecorder()
+	s.ctx, _ = gin.CreateTestContext(s.recorder)
+	s.ctx.Request = httptest.NewRequest("GET", "/message/retraction", nil)
+	test.WithUser(s.ctx, 7)
+	s.ctx.Params = gin.Params{{Key: "id", Value: "60"}}
+	s.a.RetractMessage(s.ctx)
+
+	// The feed of user 6 must only contain user 6's retraction.
+	s.recorder = httptest.NewRecorder()
+	s.ctx, _ = gin.CreateTestContext(s.recorder)
+	s.ctx.Request = httptest.NewRequest("GET", "/message/retraction", nil)
+	test.WithUser(s.ctx, 6)
+	s.a.GetMessageRetractions(s.ctx)
+
+	assert.Equal(s.T(), 200, s.recorder.Code)
+	actual := &model.PagedMessageRetractions{}
+	assert.NoError(s.T(), json.Unmarshal(s.recorder.Body.Bytes(), actual))
+	if assert.Len(s.T(), actual.Retractions, 1) {
+		assert.Equal(s.T(), uint(50), actual.Retractions[0].ID)
+		assert.Equal(s.T(), model.MessageRetractedEventType, actual.Retractions[0].Type)
+	}
+}
+
+func (s *MessageSuite) Test_GetMessageRetractions_sinceCursor() {
+	s.db.User(6).App(1).Message(50).Message(51).Message(52)
+
+	test.WithUser(s.ctx, 6)
+	for _, id := range []string{"50", "51", "52"} {
+		s.recorder = httptest.NewRecorder()
+		s.ctx, _ = gin.CreateTestContext(s.recorder)
+		s.ctx.Request = httptest.NewRequest("POST", "/message/"+id+"/retract", nil)
+		test.WithUser(s.ctx, 6)
+		s.ctx.Params = gin.Params{{Key: "id", Value: id}}
+		s.a.RetractMessage(s.ctx)
+	}
+	firstPage := &model.PagedMessageRetractions{}
+	s.recorder = httptest.NewRecorder()
+	s.ctx, _ = gin.CreateTestContext(s.recorder)
+	s.ctx.Request = httptest.NewRequest("GET", "/message/retraction", nil)
+	test.WithUser(s.ctx, 6)
+	s.a.GetMessageRetractions(s.ctx)
+	assert.NoError(s.T(), json.Unmarshal(s.recorder.Body.Bytes(), firstPage))
+	if !assert.Len(s.T(), firstPage.Retractions, 3) {
+		return
+	}
+
+	cursor := firstPage.Retractions[1].Cursor
+	s.recorder = httptest.NewRecorder()
+	s.ctx, _ = gin.CreateTestContext(s.recorder)
+	s.ctx.Request = httptest.NewRequest("GET", "/message/retraction?since="+strconv.FormatUint(uint64(cursor), 10), nil)
+	test.WithUser(s.ctx, 6)
+	s.a.GetMessageRetractions(s.ctx)
+	actual := &model.PagedMessageRetractions{}
+	assert.NoError(s.T(), json.Unmarshal(s.recorder.Body.Bytes(), actual))
+	if assert.Len(s.T(), actual.Retractions, 1) {
+		assert.Equal(s.T(), uint(52), actual.Retractions[0].ID)
+	}
 }
 
 func (s *MessageSuite) Test_DeleteMessageWithID() {
@@ -277,6 +430,9 @@ func (s *MessageSuite) Test_DeleteMessageWithID() {
 
 	assert.Equal(s.T(), 200, s.recorder.Code)
 	s.db.AssertMessageNotExist(55)
+	if assert.Len(s.T(), s.notifications, 1) {
+		assert.Equal(s.T(), uint(55), s.notifications[0].ID)
+	}
 }
 
 func (s *MessageSuite) Test_DeleteMessageWithToken_notExistingID() {
@@ -314,6 +470,11 @@ func (s *MessageSuite) Test_DeleteMessages() {
 	assert.Equal(s.T(), 200, s.recorder.Code)
 	s.db.AssertMessageExist(22)
 	s.db.AssertMessageNotExist(5, 6, 7, 8)
+	assert.Len(s.T(), s.notifications, 4, "every removed message must be announced")
+	for _, event := range s.notifications {
+		assert.Equal(s.T(), model.MessageRetractedEventType, event.Type)
+		assert.NotZero(s.T(), event.Cursor)
+	}
 }
 
 func (s *MessageSuite) Test_CreateMessage_onJson_allParams() {

@@ -1637,6 +1637,78 @@
         }
       }
     },
+    "/message/retraction": {
+      "get": {
+        "security": [
+          {
+            "clientTokenAuthorizationHeader": []
+          },
+          {
+            "clientTokenHeader": []
+          },
+          {
+            "clientTokenQuery": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "description": "Clients that reconnect use this feed together with the \"cursor\" of the last\nretraction they processed to converge to the same state as connected clients.",
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "message"
+        ],
+        "summary": "Return all message retractions after a cursor.",
+        "operationId": "getMessageRetractions",
+        "parameters": [
+          {
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer",
+            "default": 100,
+            "description": "the maximal amount of retractions to return",
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "minimum": 0,
+            "type": "integer",
+            "format": "int64",
+            "description": "return all retractions with a cursor greater than this value",
+            "name": "since",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ok",
+            "schema": {
+              "$ref": "#/definitions/PagedMessageRetractions"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
     "/message/{id}": {
       "delete": {
         "security": [
@@ -1653,6 +1725,7 @@
             "basicAuth": []
           }
         ],
+        "description": "The delete is equivalent to a retraction: the message is removed from the\nhistory and connected clients of the owner are told over the stream to drop\nit. Deleting an already deleted message is idempotent.",
         "produces": [
           "application/json"
         ],
@@ -1673,7 +1746,79 @@
         ],
         "responses": {
           "200": {
-            "description": "Ok"
+            "description": "Ok",
+            "schema": {
+              "$ref": "#/definitions/MessageRetraction"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
+    "/message/{id}/retract": {
+      "post": {
+        "security": [
+          {
+            "clientTokenAuthorizationHeader": []
+          },
+          {
+            "clientTokenHeader": []
+          },
+          {
+            "clientTokenQuery": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "description": "The message is deleted and all connected clients of the owner are told over\nthe stream to remove it. Retraction is idempotent: retracting an already\nretracted message succeeds and emits no second event. Messages of other users\nreport 404 exactly like unknown ids.",
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "message"
+        ],
+        "summary": "Retracts a message with an id.",
+        "operationId": "retractMessage",
+        "parameters": [
+          {
+            "type": "integer",
+            "format": "int64",
+            "description": "the message id",
+            "name": "id",
+            "in": "path",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ok",
+            "schema": {
+              "$ref": "#/definitions/MessageRetraction"
+            }
           },
           "400": {
             "description": "Bad Request",
@@ -2139,13 +2284,14 @@
             "basicAuth": []
           }
         ],
+        "description": "Regular message events have the Message shape. Retraction events have a\n\"type\" field set to \"message_retracted\" and contain only the message id, the\napplication id, the retraction time and a monotonically increasing cursor;\nthey never contain the original message content.",
         "produces": [
           "application/json"
         ],
         "tags": [
           "message"
         ],
-        "summary": "Websocket, return newly created messages.",
+        "summary": "Websocket, return newly created messages and message retractions.",
         "operationId": "streamMessages",
         "responses": {
           "200": {
@@ -3087,6 +3233,61 @@
       "x-go-name": "MessageExternal",
       "x-go-package": "github.com/gotify/server/v3/model"
     },
+    "MessageRetraction": {
+      "description": "MessageRetractionExternal is sent over the WebSocket stream when a message\nwas retracted. It deliberately contains no message content, title, extras\nor priority, so the original body is never exposed again.",
+      "type": "object",
+      "title": "MessageRetractionExternal Model",
+      "required": [
+        "type",
+        "id",
+        "appid",
+        "retractedAt",
+        "cursor"
+      ],
+      "properties": {
+        "appid": {
+          "description": "The application id that sent the retracted message.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "ApplicationID",
+          "readOnly": true,
+          "example": 5
+        },
+        "cursor": {
+          "description": "The monotonic retraction cursor. Pass this as the \"since\" value when\nreconnecting to the stream to receive retractions that happened while\nthe client was offline.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "Cursor",
+          "readOnly": true,
+          "example": 7
+        },
+        "id": {
+          "description": "The id of the retracted message.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "ID",
+          "readOnly": true,
+          "example": 25
+        },
+        "retractedAt": {
+          "description": "The time at which the message was retracted.",
+          "type": "string",
+          "format": "date-time",
+          "x-go-name": "RetractedAt",
+          "readOnly": true,
+          "example": "2018-02-27T19:36:10.5045044+01:00"
+        },
+        "type": {
+          "description": "The event type, always \"message_retracted\". This distinguishes the\nevent from regular message events, which have no such field.",
+          "type": "string",
+          "x-go-name": "Type",
+          "readOnly": true,
+          "example": "message_retracted"
+        }
+      },
+      "x-go-name": "MessageRetractionExternal",
+      "x-go-package": "github.com/gotify/server/v3/model"
+    },
     "OIDCExternalAuthorizeRequest": {
       "description": "Used to initiate the OIDC authorization flow for an external client.",
       "type": "object",
@@ -3189,6 +3390,30 @@
         },
         "user": {
           "$ref": "#/definitions/User"
+        }
+      },
+      "x-go-package": "github.com/gotify/server/v3/model"
+    },
+    "PagedMessageRetractions": {
+      "description": "Wrapper for the paging and the retraction tombstones.",
+      "type": "object",
+      "title": "PagedMessageRetractions Model",
+      "required": [
+        "paging",
+        "retractions"
+      ],
+      "properties": {
+        "paging": {
+          "$ref": "#/definitions/Paging"
+        },
+        "retractions": {
+          "description": "The retractions.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MessageRetraction"
+          },
+          "x-go-name": "Retractions",
+          "readOnly": true
         }
       },
       "x-go-package": "github.com/gotify/server/v3/model"

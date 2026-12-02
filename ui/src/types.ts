@@ -46,6 +46,14 @@ export interface IMessage {
     extras?: IMessageExtras;
 }
 
+export interface IMessageRetraction {
+    type: 'message_retracted';
+    id: number;
+    appid: number;
+    retractedAt: string;
+    cursor: number;
+}
+
 export interface IMessageExtras {
     [key: string]: any; // eslint-disable-line  @typescript-eslint/no-explicit-any
 }
@@ -53,6 +61,11 @@ export interface IMessageExtras {
 export interface IPagedMessages {
     paging: IPaging;
     messages: IMessage[];
+}
+
+export interface IPagedRetractions {
+    paging: IPaging;
+    retractions: IMessageRetraction[];
 }
 
 export interface IPaging {

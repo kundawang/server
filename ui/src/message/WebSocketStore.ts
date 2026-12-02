@@ -2,7 +2,9 @@ import {SnackReporter} from '../snack/SnackManager';
 import {CurrentUser} from '../CurrentUser';
 import * as config from '../config';
 import {AxiosError} from 'axios';
-import {IMessage} from '../types';
+import {IMessage, IMessageRetraction} from '../types';
+
+export type StreamEvent = IMessage | IMessageRetraction;
 
 export class WebSocketStore {
     private wsActive = false;
@@ -13,7 +15,7 @@ export class WebSocketStore {
         private readonly currentUser: CurrentUser
     ) {}
 
-    public listen = (callback: (msg: IMessage) => void) => {
+    public listen = (callback: (event: StreamEvent) => void, onConnect?: () => void) => {
         if (!this.currentUser.loggedIn || this.wsActive) {
             return;
         }
@@ -21,6 +23,8 @@ export class WebSocketStore {
 
         const wsUrl = config.get('url').replace('http', 'ws').replace('https', 'wss');
         const ws = new WebSocket(wsUrl + 'stream');
+
+        ws.onopen = () => onConnect?.();
 
         ws.onerror = (e) => {
             this.wsActive = false;
@@ -38,7 +42,7 @@ export class WebSocketStore {
                 .tryAuthenticate()
                 .then(() => {
                     this.snack('WebSocket connection closed, trying again in 30 seconds.');
-                    setTimeout(() => this.listen(callback), 30000);
+                    setTimeout(() => this.listen(callback, onConnect), 30000);
                 })
                 .catch((error: AxiosError) => {
                     if (error?.response?.status === 401) {
@@ -52,3 +56,8 @@ export class WebSocketStore {
 
     public close = () => this.ws?.close(1000, 'WebSocketStore#close');
 }
+
+// isRetraction narrows a stream event to a retraction event. Retraction
+// events carry a type discriminator, regular message events do not.
+export const isRetraction = (event: StreamEvent): event is IMessageRetraction =>
+    (event as IMessageRetraction).type === 'message_retracted';

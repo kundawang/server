@@ -11,7 +11,7 @@ import {
 import axios, {AxiosResponse} from 'axios';
 import * as config from '../config';
 import {SnackReporter} from '../snack/SnackManager';
-import {IApplication, IMessage, IPagedMessages} from '../types';
+import {IApplication, IMessage, IPagedMessages, IPagedRetractions} from '../types';
 import {closeSnackbar, SnackbarKey} from 'notistack';
 
 const AllMessages = -1;
@@ -32,6 +32,7 @@ interface PendingDelete {
 export class MessagesStore {
     @observable private accessor state: Record<string, MessagesState> = {};
     @observable private accessor pendingDeletes: Map<number, PendingDelete> = observable.map();
+    @observable private accessor retractionCursor = 0;
 
     public constructor(
         private readonly appStore: BaseStore<IApplication>,
@@ -83,6 +84,58 @@ export class MessagesStore {
     public publishSingleMessage = (message: IMessage) => {
         this.stateOf(AllMessages).messages.unshift(message);
         this.stateOf(message.appid).messages.unshift(message);
+    };
+
+    // removeRetracted drops a message from every cached list after the server
+    // reported that it was retracted on another client. The pending delete
+    // marker (undo snackbar) is cleared as well, so the id can not resurrect
+    // the entry.
+    @action
+    public removeRetracted = (id: number, cursor = 0) => {
+        Object.values(this.state).forEach((state) => {
+            const index = state.messages.findIndex((message) => message.id === id);
+            if (index !== -1) {
+                state.messages.splice(index, 1);
+            }
+        });
+        const pending = this.pendingDeletes.get(id);
+        if (pending) {
+            this.pendingDeletes.delete(id);
+            closeSnackbar(pending.key);
+        }
+        this.retractionCursor = Math.max(this.retractionCursor, cursor);
+        this.clearCache();
+    };
+
+    // syncRetractions catches up on retractions that happened while the
+    // WebSocket was disconnected. The cursor is the server-side retraction id
+    // of the last event processed by this UI session, so a reconnect only
+    // fetches newer entries. It pages through the feed until it is exhausted.
+    @action
+    public syncRetractions = async () => {
+        try {
+            for (;;) {
+                const resp = await axios.get<IPagedRetractions>(
+                    `${config.get('url')}message/retraction?limit=200&since=${
+                        this.retractionCursor
+                    }`
+                );
+                const retractions = resp.data.retractions;
+                if (retractions.length === 0) {
+                    return;
+                }
+                runInAction(() => {
+                    retractions.forEach((retraction) => {
+                        this.removeRetracted(retraction.id, retraction.cursor);
+                    });
+                });
+                if (!resp.data.paging.next) {
+                    return;
+                }
+            }
+        } catch {
+            // The next reconnect or page load converges again.
+        }
     };
 
     @action
@@ -156,6 +209,8 @@ export class MessagesStore {
     @action
     public clearAll = () => {
         this.state = {};
+        this.pendingDeletes.clear();
+        this.retractionCursor = 0;
         this.createEmptyStatesForApps(this.appStore.getItems());
     };
 
