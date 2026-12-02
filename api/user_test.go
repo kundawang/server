@@ -294,10 +294,27 @@ func (s *UserSuite) Test_CreateUser_EmptyPassword_Expect400() {
 func (s *UserSuite) Test_CreateUser_TooLongPassword_Expect400() {
 	s.loginAdmin()
 
-	s.ctx.Request = httptest.NewRequest("POST", "/user", strings.NewReader(`{"name": "admin", "pass": "`+strings.Repeat("a", 100)+`", "admin": false}`))
+	s.ctx.Request = httptest.NewRequest("POST", "/user", strings.NewReader(`{"name": "admin", "pass": "`+strings.Repeat("a", password.MaxPasswordLength+1)+`", "admin": false}`))
 	s.ctx.Request.Header.Set("Content-Type", "application/json")
 	s.a.CreateUser(s.ctx)
 	assert.Equal(s.T(), 400, s.recorder.Code)
+}
+
+func (s *UserSuite) Test_CreateUser_LongPassword_Expect200() {
+	s.loginAdmin()
+
+	longPass := strings.Repeat("a", 79) + "1" // 80 bytes, beyond bcrypt's own limit
+	s.ctx.Request = httptest.NewRequest("POST", "/user", strings.NewReader(`{"name": "longpw", "pass": "`+longPass+`", "admin": false}`))
+	s.ctx.Request.Header.Set("Content-Type", "application/json")
+	s.a.CreateUser(s.ctx)
+	assert.Equal(s.T(), 200, s.recorder.Code)
+
+	user, err := s.db.GetUserByName("longpw")
+	assert.NoError(s.T(), err)
+	assert.NotNil(s.T(), user)
+	assert.True(s.T(), password.ComparePassword(user.Pass, []byte(longPass)))
+	// a password differing only after byte 72 must not match
+	assert.False(s.T(), password.ComparePassword(user.Pass, []byte(strings.Repeat("a", 79)+"2")))
 }
 
 func (s *UserSuite) Test_UpdateUserByID_InvalidID() {
@@ -327,7 +344,7 @@ func (s *UserSuite) Test_UpdateUserByID_TooLongPassword_Expect400() {
 
 	s.ctx.Params = gin.Params{{Key: "id", Value: "1"}}
 
-	s.ctx.Request = httptest.NewRequest("POST", "/user/1", strings.NewReader(`{"name": "admin", "pass": "`+strings.Repeat("a", 100)+`", "admin": false}`))
+	s.ctx.Request = httptest.NewRequest("POST", "/user/1", strings.NewReader(`{"name": "admin", "pass": "`+strings.Repeat("a", password.MaxPasswordLength+1)+`", "admin": false}`))
 	s.ctx.Request.Header.Set("Content-Type", "application/json")
 	s.a.UpdateUserByID(s.ctx)
 	assert.Equal(s.T(), 400, s.recorder.Code)
@@ -460,10 +477,29 @@ func (s *UserSuite) Test_UpdatePassword_TooLongPassword_Expect400() {
 	s.db.CreateUser(&model.User{ID: 1, Name: "jmattheis", Pass: pw})
 
 	test.WithUser(s.ctx, 1)
-	s.ctx.Request = httptest.NewRequest("POST", "/user/current/password", strings.NewReader(`{"pass": "`+strings.Repeat("a", 100)+`"}`))
+	s.ctx.Request = httptest.NewRequest("POST", "/user/current/password", strings.NewReader(`{"pass": "`+strings.Repeat("a", password.MaxPasswordLength+1)+`"}`))
 	s.ctx.Request.Header.Set("Content-Type", "application/json")
 	s.a.ChangePassword(s.ctx)
 	assert.Equal(s.T(), 400, s.recorder.Code)
+}
+
+func (s *UserSuite) Test_UpdatePassword_LongMultibytePassword_Expect200() {
+	pw, err := password.CreatePassword("old", 5)
+	require.NoError(s.T(), err)
+	s.db.CreateUser(&model.User{ID: 1, Name: "jmattheis", Pass: pw})
+
+	newPass := strings.Repeat("密码🔒", 20) // 280 bytes UTF-8
+	test.WithUser(s.ctx, 1)
+	s.ctx.Request = httptest.NewRequest("POST", "/user/current/password", strings.NewReader(`{"pass": "`+newPass+`"}`))
+	s.ctx.Request.Header.Set("Content-Type", "application/json")
+	s.a.ChangePassword(s.ctx)
+	assert.Equal(s.T(), 200, s.recorder.Code)
+
+	user, err := s.db.GetUserByID(1)
+	assert.NoError(s.T(), err)
+	assert.NotNil(s.T(), user)
+	assert.True(s.T(), password.ComparePassword(user.Pass, []byte(newPass)))
+	assert.False(s.T(), password.ComparePassword(user.Pass, []byte("old")))
 }
 
 func (s *UserSuite) loginAdmin() {

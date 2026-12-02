@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
+	"golang.org/x/crypto/bcrypt"
 )
 
 func TestSessionSuite(t *testing.T) {
@@ -91,6 +92,36 @@ func (s *SessionSuite) Test_Login_Success() {
 	assert.Len(s.T(), clients, 1)
 	assert.Equal(s.T(), "test-browser", clients[0].Name)
 	assert.Equal(s.T(), uint(auth.CookieMaxAge), clients[0].ExpiresAfterInactivitySeconds)
+}
+
+func (s *SessionSuite) Test_Login_LegacyBcryptHash_Success() {
+	// Simulate an account created before the v2 password scheme existed.
+	legacy, err := bcrypt.GenerateFromPassword([]byte("legacypass"), 5)
+	require.NoError(s.T(), err)
+	s.db.CreateUser(&model.User{Name: "legacyuser", Pass: legacy})
+
+	s.ctx.Request = httptest.NewRequest("POST", "/auth/local/login", strings.NewReader("name=test-browser"))
+	s.ctx.Request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	s.ctx.Request.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("legacyuser:legacypass")))
+
+	s.a.Login(s.ctx)
+
+	assert.Equal(s.T(), 200, s.recorder.Code)
+}
+
+func (s *SessionSuite) Test_Login_LongPassword_Success() {
+	longPass := strings.Repeat("x", 79) + "1" // 80 bytes, beyond bcrypt's own limit
+	pw, err := password.CreatePassword(longPass, 5)
+	require.NoError(s.T(), err)
+	s.db.CreateUser(&model.User{Name: "longuser", Pass: pw})
+
+	s.ctx.Request = httptest.NewRequest("POST", "/auth/local/login", strings.NewReader("name=test-browser"))
+	s.ctx.Request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	s.ctx.Request.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("longuser:"+longPass)))
+
+	s.a.Login(s.ctx)
+
+	assert.Equal(s.T(), 200, s.recorder.Code)
 }
 
 func (s *SessionSuite) Test_Login_LocalAuthDisabled() {
