@@ -8,6 +8,7 @@ import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Settings from '@mui/icons-material/Settings';
+import DeleteSweep from '@mui/icons-material/DeleteSweep';
 import {Switch, Button} from '@mui/material';
 import DefaultPage from '../common/DefaultPage';
 import CopyableSecret from '../common/CopyableSecret';
@@ -21,7 +22,16 @@ const Plugins = observer(() => {
     React.useEffect(() => void pluginStore.refresh(), []);
     const plugins = pluginStore.getItems();
     return (
-        <DefaultPage title="Plugins" maxWidth={1000}>
+        <DefaultPage
+            title="Plugins"
+            maxWidth={1000}
+            rightControl={
+                <Link to="/plugins/reset" id="navigate-plugin-reset" className="plugin-reset-entry">
+                    <Button variant="outlined" color="error" startIcon={<DeleteSweep />}>
+                        Reset plugin data
+                    </Button>
+                </Link>
+            }>
             <Grid size={{xs: 12}}>
                 <Paper elevation={6} style={{overflowX: 'auto'}}>
                     <Table id="plugin-table">

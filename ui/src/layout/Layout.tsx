@@ -149,6 +149,16 @@ const Layout = observer(() => {
                                         />
                                         <Route path="/plugins" element={authed(<Plugins />)} />
                                         <Route
+                                            path="/plugins/reset"
+                                            element={authed(
+                                                <Lazy
+                                                    component={() =>
+                                                        import('../plugin/PluginResetView')
+                                                    }
+                                                />
+                                            )}
+                                        />
+                                        <Route
                                             path="/plugins/:id"
                                             element={authed(
                                                 <Lazy

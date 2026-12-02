@@ -19,6 +19,11 @@ type PluginDatabase interface {
 	GetPluginConfByUser(userid uint) ([]*model.PluginConf, error)
 	UpdatePluginConf(p *model.PluginConf) error
 	GetPluginConfByID(id uint) (*model.PluginConf, error)
+	GetUserByID(id uint) (*model.User, error)
+	GetApplicationByID(id uint) (*model.Application, error)
+	CountMessagesByApplication(applicationID uint) (int64, error)
+	GetPluginConfsByModulePath(modulePath string) ([]*model.PluginConf, error)
+	ResetPluginData(modulePath string, userID uint, scopeToUser bool) (*model.PluginResetReport, error)
 }
 
 // The PluginAPI provides handlers for managing plugins.
@@ -26,6 +31,10 @@ type PluginAPI struct {
 	Notifier Notifier
 	Manager  *plugin.Manager
 	DB       PluginDatabase
+	// ImageDir is the directory holding uploaded application images. When set,
+	// images referenced by reset internal applications are removed best-effort
+	// after the database transaction commits.
+	ImageDir string
 }
 
 // GetPlugins returns all plugins a user has.

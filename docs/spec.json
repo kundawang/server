@@ -1816,6 +1816,160 @@
         }
       }
     },
+    "/plugin/reset": {
+      "post": {
+        "security": [
+          {
+            "clientTokenAuthorizationHeader": []
+          },
+          {
+            "clientTokenHeader": []
+          },
+          {
+            "clientTokenQuery": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "consumes": [
+          "application/json"
+        ],
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "plugin"
+        ],
+        "summary": "Reset plugin configurations and their linked applications.",
+        "operationId": "resetPlugin",
+        "parameters": [
+          {
+            "description": "the reset confirmation",
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/PluginResetRequest"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ok",
+            "schema": {
+              "$ref": "#/definitions/PluginResetResult"
+            }
+          },
+          "400": {
+            "description": "Bad Request (missing modulePath or explicit confirmation)",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "No plugin configuration found for the module path in the caller's scope",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "500": {
+            "description": "Internal Server Error (the transaction was rolled back and no data was deleted)",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
+    "/plugin/reset/preview": {
+      "get": {
+        "security": [
+          {
+            "clientTokenAuthorizationHeader": []
+          },
+          {
+            "clientTokenHeader": []
+          },
+          {
+            "clientTokenQuery": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "consumes": [
+          "application/json"
+        ],
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "plugin"
+        ],
+        "summary": "Preview the data affected by a plugin configuration reset.",
+        "operationId": "getPluginResetPreview",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "the plugin module path to inspect",
+            "name": "modulePath",
+            "in": "query",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ok",
+            "schema": {
+              "$ref": "#/definitions/PluginResetPreview"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "No plugin configuration found for the module path in the caller's scope",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
     "/plugin/{id}/config": {
       "get": {
         "security": [
@@ -3406,6 +3560,402 @@
       },
       "x-go-name": "PluginConfExternal",
       "x-go-package": "github.com/gotify/server/v3/model"
+    },
+    "PluginResetApplication": {
+      "description": "PluginResetApplication describes the internal application affected by a\nplugin reset. Tokens are never exposed.",
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "internal",
+        "messageCount"
+      ],
+      "properties": {
+        "id": {
+          "description": "The application id.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "ID",
+          "example": 12
+        },
+        "image": {
+          "description": "The stored image file name, when a custom image was uploaded.",
+          "type": "string",
+          "x-go-name": "Image"
+        },
+        "internal": {
+          "description": "Always true for the auto generated plugin application.",
+          "type": "boolean",
+          "x-go-name": "Internal"
+        },
+        "messageCount": {
+          "description": "Number of historical messages of this application that will be deleted.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "MessageCount"
+        },
+        "name": {
+          "description": "The application name.",
+          "type": "string",
+          "x-go-name": "Name",
+          "example": "Echo plugin"
+        }
+      },
+      "x-go-package": "github.com/gotify/server/v3/api"
+    },
+    "PluginResetPreview": {
+      "description": "PluginResetPreview is the impact report shown before a plugin configuration\nis reset. It never contains configuration values, storage bytes or tokens,\nonly sizes and references so an administrator can verify what will be\nremoved.",
+      "type": "object",
+      "required": [
+        "modulePath",
+        "loaded",
+        "scope",
+        "callerUserId",
+        "totalConfs",
+        "totalApplications",
+        "totalMessages",
+        "targets",
+        "rules"
+      ],
+      "properties": {
+        "callerUserId": {
+          "description": "The id of the authenticated user performing the preview.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "CallerUserID",
+          "example": 1
+        },
+        "loaded": {
+          "description": "Loaded reports whether a plugin binary with this module path is loaded\nin the running process. False means the plugin file is missing even\nthough database configurations still exist.",
+          "type": "boolean",
+          "x-go-name": "Loaded"
+        },
+        "modulePath": {
+          "description": "The stable plugin identity: the module path reported by the plugin.",
+          "type": "string",
+          "x-go-name": "ModulePath",
+          "example": "github.com/gotify/server/v3/plugin/example/echo"
+        },
+        "pluginName": {
+          "description": "The human readable plugin name from the loaded plugin info, or the\nmodule path when no plugin with this path is currently loaded.",
+          "type": "string",
+          "x-go-name": "PluginName",
+          "example": "Echo plugin"
+        },
+        "rules": {
+          "$ref": "#/definitions/PluginResetRules"
+        },
+        "scope": {
+          "description": "Scope of the returned targets for the authenticated identity:\n\"owner\" for a regular user (only their own configurations), or\n\"admin\" for an administrator (all configurations for the module path).",
+          "type": "string",
+          "x-go-name": "Scope",
+          "example": "admin"
+        },
+        "targets": {
+          "description": "The affected configurations with their linked applications.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PluginResetTarget"
+          },
+          "x-go-name": "Targets"
+        },
+        "totalApplications": {
+          "description": "Number of linked internal applications that will be removed.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "TotalApplications",
+          "example": 2
+        },
+        "totalConfigBytes": {
+          "description": "Total size in bytes of the YAML configurations that will be removed.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "TotalConfigBytes"
+        },
+        "totalConfs": {
+          "description": "Number of affected plugin configurations.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "TotalConfs",
+          "example": 2
+        },
+        "totalMessages": {
+          "description": "Number of historical messages stored in the linked internal\napplications that will be removed.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "TotalMessages",
+          "example": 17
+        },
+        "totalStorageBytes": {
+          "description": "Total size in bytes of the plugin storage blobs that will be removed.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "TotalStorageBytes"
+        }
+      },
+      "x-go-package": "github.com/gotify/server/v3/api"
+    },
+    "PluginResetRequest": {
+      "type": "object",
+      "title": "PluginResetRequest is the explicit confirmation body for a plugin reset.",
+      "required": [
+        "modulePath",
+        "confirm"
+      ],
+      "properties": {
+        "confirm": {
+          "description": "Must be true to perform the reset. The preview is not persisted and is\nre-evaluated under the same authenticated identity at submit time.",
+          "type": "boolean",
+          "x-go-name": "Confirm",
+          "example": true
+        },
+        "modulePath": {
+          "description": "The plugin module path to reset. Must equal the path shown in the preview.",
+          "type": "string",
+          "x-go-name": "ModulePath",
+          "example": "github.com/gotify/server/v3/plugin/example/echo"
+        }
+      },
+      "x-go-package": "github.com/gotify/server/v3/api"
+    },
+    "PluginResetResult": {
+      "type": "object",
+      "title": "PluginResetResult is returned after a confirmed reset has committed.",
+      "required": [
+        "modulePath",
+        "scope",
+        "deletedConfs",
+        "deletedApplications",
+        "deletedMessages",
+        "stoppedInstances",
+        "verified"
+      ],
+      "properties": {
+        "deletedApplications": {
+          "description": "Number of internal applications deleted.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "DeletedApplications"
+        },
+        "deletedConfs": {
+          "description": "Number of plugin configurations deleted.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "DeletedConfs"
+        },
+        "deletedMessages": {
+          "description": "Number of historical messages deleted.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "DeletedMessages"
+        },
+        "modulePath": {
+          "description": "The plugin module path that was reset.",
+          "type": "string",
+          "x-go-name": "ModulePath"
+        },
+        "scope": {
+          "description": "Scope of the cleanup (\"owner\" or \"admin\").",
+          "type": "string",
+          "x-go-name": "Scope"
+        },
+        "stoppedInstances": {
+          "description": "Number of live plugin instances that were safely disabled before the\ndatabase transaction.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "StoppedInstances"
+        },
+        "targets": {
+          "description": "Per-configuration deletion outcomes.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PluginResetTargetResult"
+          },
+          "x-go-name": "Targets"
+        },
+        "verified": {
+          "description": "Verified reports whether a follow-up read found no remaining\nconfigurations for the module path within the authorized scope.",
+          "type": "boolean",
+          "x-go-name": "Verified"
+        }
+      },
+      "x-go-package": "github.com/gotify/server/v3/api"
+    },
+    "PluginResetRules": {
+      "type": "object",
+      "title": "PluginResetRules documents the exact, verifiable cleanup semantics.",
+      "properties": {
+        "deleteApplicationMessages": {
+          "description": "All historical messages of the deleted internal application are deleted\nin the same transaction.",
+          "type": "boolean",
+          "x-go-name": "DeleteApplicationMessages"
+        },
+        "deleteInternalApplication": {
+          "description": "The auto generated internal application linked to the plugin is deleted.",
+          "type": "boolean",
+          "x-go-name": "DeleteInternalApplication"
+        },
+        "deletePluginConfig": {
+          "description": "The plugin_conf row (including its YAML config and webhook token) is deleted.",
+          "type": "boolean",
+          "x-go-name": "DeletePluginConfig"
+        },
+        "deletePluginStorage": {
+          "description": "The plugin storage blob (plugin_conf.storage) is deleted with the row.",
+          "type": "boolean",
+          "x-go-name": "DeletePluginStorage"
+        },
+        "freshReinstall": {
+          "description": "A later reinstall of a plugin with the same module path creates a fresh\nconfiguration, token, storage and internal application and can never\nread the old configuration or secrets.",
+          "type": "boolean",
+          "x-go-name": "FreshReinstall"
+        },
+        "otherApplicationsUntouched": {
+          "description": "Applications not linked to the reset plugin (user created apps and other\nplugins' internal apps) are left untouched.",
+          "type": "boolean",
+          "x-go-name": "OtherApplicationsUntouched"
+        },
+        "otherMessagesUntouched": {
+          "description": "Messages of applications not linked to the reset plugin are left untouched.",
+          "type": "boolean",
+          "x-go-name": "OtherMessagesUntouched"
+        },
+        "otherPluginsUntouched": {
+          "description": "Configurations, instances and data of every other plugin module path are\nleft untouched.",
+          "type": "boolean",
+          "x-go-name": "OtherPluginsUntouched"
+        }
+      },
+      "x-go-package": "github.com/gotify/server/v3/api"
+    },
+    "PluginResetTarget": {
+      "type": "object",
+      "title": "PluginResetTarget describes one affected plugin configuration.",
+      "required": [
+        "pluginConfId",
+        "userId",
+        "modulePath",
+        "enabled",
+        "instanceLoaded",
+        "running"
+      ],
+      "properties": {
+        "application": {
+          "$ref": "#/definitions/PluginResetApplication"
+        },
+        "configBytes": {
+          "description": "Size of the stored YAML configuration in bytes. The content is never\nreturned by the preview.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "ConfigBytes"
+        },
+        "enabled": {
+          "description": "The persisted enabled flag of the configuration.",
+          "type": "boolean",
+          "x-go-name": "Enabled"
+        },
+        "hasConfig": {
+          "description": "Whether a non-empty YAML configuration is stored.",
+          "type": "boolean",
+          "x-go-name": "HasConfig"
+        },
+        "hasStorage": {
+          "description": "Whether a non-empty plugin storage blob is stored.",
+          "type": "boolean",
+          "x-go-name": "HasStorage"
+        },
+        "instanceLoaded": {
+          "description": "Whether a live plugin instance exists for this configuration in the\nrunning manager (false for a configuration whose plugin file is gone).",
+          "type": "boolean",
+          "x-go-name": "InstanceLoaded"
+        },
+        "modulePath": {
+          "description": "The plugin module path.",
+          "type": "string",
+          "x-go-name": "ModulePath"
+        },
+        "pluginConfId": {
+          "description": "The plugin configuration id.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "PluginConfID",
+          "example": 7
+        },
+        "running": {
+          "description": "Whether the instance is currently running (enabled and loaded).",
+          "type": "boolean",
+          "x-go-name": "Running"
+        },
+        "storageBytes": {
+          "description": "Size of the stored plugin storage in bytes. The content is never\nreturned by the preview.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "StorageBytes"
+        },
+        "userId": {
+          "description": "The owner user id of the configuration.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "UserID",
+          "example": 1
+        },
+        "userName": {
+          "description": "The owner user name. Only populated for administrators resetting\nconfigurations of other users.",
+          "type": "string",
+          "x-go-name": "UserName",
+          "example": "admin"
+        }
+      },
+      "x-go-package": "github.com/gotify/server/v3/api"
+    },
+    "PluginResetTargetResult": {
+      "type": "object",
+      "title": "PluginResetTargetResult is the per-configuration outcome of a reset.",
+      "required": [
+        "pluginConfId",
+        "userId",
+        "applicationId",
+        "applicationDeleted",
+        "deletedMessages",
+        "instanceStopped"
+      ],
+      "properties": {
+        "applicationDeleted": {
+          "description": "Whether the linked internal application was deleted.",
+          "type": "boolean",
+          "x-go-name": "ApplicationDeleted"
+        },
+        "applicationId": {
+          "description": "The linked internal application id (0 when none).",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "ApplicationID"
+        },
+        "deletedMessages": {
+          "description": "Number of messages deleted with the application.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "DeletedMessages"
+        },
+        "instanceStopped": {
+          "description": "Whether a live instance for this configuration was stopped.",
+          "type": "boolean",
+          "x-go-name": "InstanceStopped"
+        },
+        "pluginConfId": {
+          "description": "The deleted plugin configuration id.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "PluginConfID"
+        },
+        "userId": {
+          "description": "The owner user id.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "UserID"
+        }
+      },
+      "x-go-package": "github.com/gotify/server/v3/api"
     },
     "RegenerateTokenResponse": {
       "description": "The RegenerateTokenResponse holds information about the response to the regenerate token action.",

@@ -3,7 +3,7 @@ import {action} from 'mobx';
 import {BaseStore} from '../common/BaseStore';
 import * as config from '../config';
 import {SnackReporter} from '../snack/SnackManager';
-import {IPlugin} from '../types';
+import {IPlugin, IPluginResetPreview, IPluginResetResult} from '../types';
 
 export class PluginStore extends BaseStore<IPlugin> {
     public onDelete: () => void = () => {};
@@ -17,6 +17,27 @@ export class PluginStore extends BaseStore<IPlugin> {
 
     public requestDisplay = (id: number): Promise<string> =>
         axios.get(`${config.get('url')}plugin/${id}/display`).then((response) => response.data);
+
+    public requestResetPreview = (modulePath: string): Promise<IPluginResetPreview> =>
+        axios
+            .get<IPluginResetPreview>(`${config.get('url')}plugin/reset/preview`, {
+                params: {modulePath},
+            })
+            .then((response) => response.data);
+
+    @action
+    public resetPlugin = async (modulePath: string): Promise<IPluginResetResult> => {
+        const response = await axios.post<IPluginResetResult>(`${config.get('url')}plugin/reset`, {
+            modulePath,
+            confirm: true,
+        });
+        const result = response.data;
+        this.snack(
+            `Plugin reset complete: ${result.deletedConfs} configuration(s), ${result.deletedApplications} application(s), ${result.deletedMessages} message(s) removed`
+        );
+        await this.refresh();
+        return result;
+    };
 
     protected requestItems = (): Promise<IPlugin[]> =>
         axios.get<IPlugin[]>(`${config.get('url')}plugin`).then((response) => response.data);

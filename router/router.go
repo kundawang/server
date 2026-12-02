@@ -120,6 +120,7 @@ func Create(db *database.GormDatabase, vInfo *model.VersionInfo, conf *config.Co
 		Manager:  pluginManager,
 		Notifier: streamHandler,
 		DB:       db,
+		ImageDir: conf.UploadedImagesDir,
 	}
 
 	userChangeNotifier.OnUserDeleted(streamHandler.NotifyDeletedUser)
@@ -157,6 +158,8 @@ func Create(db *database.GormDatabase, vInfo *model.VersionInfo, conf *config.Co
 		g.GET("/plugin", authentication.RequireClient, pluginHandler.GetPlugins)
 		pluginRoute := g.Group("/plugin/", authentication.RequireClient)
 		{
+			pluginRoute.GET("/reset/preview", pluginHandler.ResetPreview)
+			pluginRoute.POST("/reset", pluginHandler.Reset)
 			pluginRoute.GET("/:id/config", pluginHandler.GetConfig)
 			pluginRoute.POST("/:id/config", pluginHandler.UpdateConfig)
 			pluginRoute.GET("/:id/display", pluginHandler.GetDisplay)

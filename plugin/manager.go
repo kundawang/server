@@ -170,6 +170,77 @@ func (m *Manager) HasInstance(pluginID uint) bool {
 	return err == nil && instance != nil
 }
 
+// PluginLoaded reports whether a plugin binary with the given module path is
+// currently loaded in this process. A false result means the plugin file is
+// missing (or was removed before startup) even if database configurations for
+// the module path still exist.
+func (m *Manager) PluginLoaded(modulePath string) bool {
+	m.mutex.RLock()
+	defer m.mutex.RUnlock()
+	_, ok := m.plugins[modulePath]
+	return ok
+}
+
+// StopInstancesForReset safely disables the live plugin instances with the
+// given configuration IDs before their database rows are removed. The
+// instances stay registered in the manager map until DetachInstances is
+// called after the deletion has been committed. It returns the IDs of the
+// instances that were successfully stopped; if disabling an instance fails,
+// the error is returned and the caller must roll back the already stopped
+// instances with RestoreInstances and must not delete any data.
+func (m *Manager) StopInstancesForReset(pluginIDs []uint) ([]uint, error) {
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+
+	stopped := make([]uint, 0, len(pluginIDs))
+	for _, id := range pluginIDs {
+		instance, ok := m.instances[id]
+		if !ok || instance == nil {
+			// No live instance: the plugin file is not loaded for this conf.
+			continue
+		}
+		if err := instance.Disable(); err != nil {
+			return stopped, err
+		}
+		stopped = append(stopped, id)
+	}
+	return stopped, nil
+}
+
+// RestoreInstances re-enables instances that were stopped with
+// StopInstancesForReset when the subsequent database reset failed and was
+// rolled back. This keeps the in-process runtime state consistent with the
+// untouched database rows.
+func (m *Manager) RestoreInstances(pluginIDs []uint) error {
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+
+	var firstErr error
+	for _, id := range pluginIDs {
+		instance, ok := m.instances[id]
+		if !ok || instance == nil {
+			continue
+		}
+		if err := instance.Enable(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// DetachInstances removes the instances with the given configuration IDs from
+// the manager after their configurations were deleted. Afterwards
+// Manager.Instance reports them as missing and webhook requests are rejected
+// by the enabled-middleware because the configuration row no longer exists.
+func (m *Manager) DetachInstances(pluginIDs []uint) {
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+
+	for _, id := range pluginIDs {
+		delete(m.instances, id)
+	}
+}
+
 // RemoveUser disabled all plugins of a user when the user is disabled.
 func (m *Manager) RemoveUser(userID uint) error {
 	for _, p := range m.plugins {

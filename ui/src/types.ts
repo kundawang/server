@@ -79,3 +79,72 @@ export interface IVersion {
     commit: string;
     buildDate: string;
 }
+
+export interface IPluginResetApplication {
+    id: number;
+    name: string;
+    internal: boolean;
+    messageCount: number;
+    image?: string;
+}
+
+export interface IPluginResetTarget {
+    pluginConfId: number;
+    userId: number;
+    userName?: string;
+    modulePath: string;
+    enabled: boolean;
+    instanceLoaded: boolean;
+    running: boolean;
+    hasConfig: boolean;
+    configBytes: number;
+    hasStorage: boolean;
+    storageBytes: number;
+    application?: IPluginResetApplication;
+}
+
+export interface IPluginResetRules {
+    deletePluginConfig: boolean;
+    deletePluginStorage: boolean;
+    deleteInternalApplication: boolean;
+    deleteApplicationMessages: boolean;
+    otherPluginsUntouched: boolean;
+    otherApplicationsUntouched: boolean;
+    otherMessagesUntouched: boolean;
+    freshReinstall: boolean;
+}
+
+export interface IPluginResetPreview {
+    modulePath: string;
+    pluginName: string;
+    loaded: boolean;
+    scope: 'owner' | 'admin';
+    callerUserId: number;
+    totalConfs: number;
+    totalApplications: number;
+    totalMessages: number;
+    totalConfigBytes: number;
+    totalStorageBytes: number;
+    targets: IPluginResetTarget[];
+    rules: IPluginResetRules;
+}
+
+export interface IPluginResetTargetResult {
+    pluginConfId: number;
+    userId: number;
+    applicationId: number;
+    applicationDeleted: boolean;
+    deletedMessages: number;
+    instanceStopped: boolean;
+}
+
+export interface IPluginResetResult {
+    modulePath: string;
+    scope: 'owner' | 'admin';
+    deletedConfs: number;
+    deletedApplications: number;
+    deletedMessages: number;
+    stoppedInstances: number;
+    targets: IPluginResetTargetResult[];
+    verified: boolean;
+}
