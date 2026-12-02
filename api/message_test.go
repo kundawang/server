@@ -14,6 +14,7 @@ import (
 	"github.com/gotify/server/v3/test"
 	"github.com/gotify/server/v3/test/testdb"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 )
 
@@ -647,6 +648,196 @@ func (s *MessageSuite) Test_CreateMessage_appToken_ignoresBodyAppId() {
 		assert.Empty(s.T(), msgs7)
 	}
 	assert.Equal(s.T(), 200, s.recorder.Code)
+}
+
+func (s *MessageSuite) Test_CatchUpMessages_ReturnsAscending() {
+	user := s.db.User(5)
+	first := user.App(1).NewMessage(10)
+	second := user.App(2).NewMessage(11)
+
+	s.withURL("http", "example.com", "/message/after", "after=9")
+	test.WithUser(s.ctx, 5)
+	s.a.CatchUpMessages(s.ctx)
+
+	expected := &model.PagedMessages{
+		Paging:   model.Paging{Limit: 100, Size: 2, Since: 11, Next: ""},
+		Messages: toExternalMessages([]*model.Message{&first, &second}),
+	}
+	test.BodyEquals(s.T(), expected, s.recorder)
+}
+
+func (s *MessageSuite) Test_CatchUpMessages_NoNewMessages() {
+	s.db.User(5).App(1).NewMessage(10)
+
+	s.withURL("http", "example.com", "/message/after", "after=10")
+	test.WithUser(s.ctx, 5)
+	s.a.CatchUpMessages(s.ctx)
+
+	expected := &model.PagedMessages{
+		Paging:   model.Paging{Limit: 100, Size: 0, Since: 0, Next: ""},
+		Messages: []*model.MessageExternal{},
+	}
+	test.BodyEquals(s.T(), expected, s.recorder)
+}
+
+func (s *MessageSuite) Test_CatchUpMessages_DeletedCursorAndNextLink() {
+	user := s.db.User(5)
+	app := user.App(1)
+	var messages []*model.Message
+	// fixed ids 10..14 with 12 deleted
+	for _, id := range []uint{10, 11, 12, 13, 14} {
+		msg := app.NewMessage(id)
+		messages = append(messages, &msg)
+	}
+	require.NoError(s.T(), s.db.DeleteMessageByID(12))
+	visible := []*model.Message{messages[0], messages[1], messages[3], messages[4]} // 10, 11, 13, 14
+
+	// page 1: client only remembers id 10; the page crosses the deleted 12
+	s.withURL("http", "example.com", "/message/after", "limit=2&after=10")
+	test.WithUser(s.ctx, 5)
+	s.a.CatchUpMessages(s.ctx)
+
+	expected := &model.PagedMessages{
+		Paging:   model.Paging{Limit: 2, Size: 2, Since: 13, Next: "/message/after?after=13&limit=2"},
+		Messages: toExternalMessages(visible[1:3] /* ids 11, 13 */),
+	}
+	test.BodyEquals(s.T(), expected, s.recorder)
+
+	// page 2: replay the returned link -> the last visible id and no next link
+	s.recorder = httptest.NewRecorder()
+	s.ctx, _ = gin.CreateTestContext(s.recorder)
+	s.ctx.Request = httptest.NewRequest("GET", "/irrelevant", nil)
+	s.withURL("http", "example.com", "/message/after", "limit=2&after=13")
+	test.WithUser(s.ctx, 5)
+	s.a.CatchUpMessages(s.ctx)
+
+	expected = &model.PagedMessages{
+		Paging:   model.Paging{Limit: 2, Size: 1, Since: 14, Next: ""},
+		Messages: toExternalMessages(visible[3:4] /* id 14 */),
+	}
+	test.BodyEquals(s.T(), expected, s.recorder)
+
+	// a cursor pointing at the deleted id 12 is valid: the gap is simply skipped
+	s.recorder = httptest.NewRecorder()
+	s.ctx, _ = gin.CreateTestContext(s.recorder)
+	s.ctx.Request = httptest.NewRequest("GET", "/irrelevant", nil)
+	s.withURL("http", "example.com", "/message/after", "limit=2&after=12")
+	test.WithUser(s.ctx, 5)
+	s.a.CatchUpMessages(s.ctx)
+
+	expected = &model.PagedMessages{
+		Paging:   model.Paging{Limit: 2, Size: 2, Since: 14, Next: ""},
+		Messages: toExternalMessages(visible[2:4] /* ids 13, 14 */),
+	}
+	test.BodyEquals(s.T(), expected, s.recorder)
+}
+
+func (s *MessageSuite) Test_CatchUpMessages_ConcurrentPublishIsCaughtUp() {
+	user := s.db.User(5)
+	app := user.App(1)
+	app.NewMessage(10)
+	app.NewMessage(11)
+
+	// first catch-up over limit 1 returns only id 11 and points the cursor at it
+	s.withURL("http", "example.com", "/message/after", "limit=1&after=10")
+	test.WithUser(s.ctx, 5)
+	s.a.CatchUpMessages(s.ctx)
+
+	// a message (id 15) is published while the client processes the first page
+	fifteen := app.NewMessage(15)
+
+	// next page strictly greater than 11 must include the concurrently published message
+	s.recorder = httptest.NewRecorder()
+	s.ctx, _ = gin.CreateTestContext(s.recorder)
+	s.ctx.Request = httptest.NewRequest("GET", "/irrelevant", nil)
+	s.withURL("http", "example.com", "/message/after", "limit=10&after=11")
+	test.WithUser(s.ctx, 5)
+	s.a.CatchUpMessages(s.ctx)
+
+	expected := &model.PagedMessages{
+		Paging:   model.Paging{Limit: 10, Size: 1, Since: 15, Next: ""},
+		Messages: toExternalMessages([]*model.Message{&fifteen}),
+	}
+	test.BodyEquals(s.T(), expected, s.recorder)
+}
+
+func (s *MessageSuite) Test_CatchUpMessages_DoesNotLeakOtherUsers() {
+	// user 4 owns messages 10..12; user 5 owns message 11 (interleaved ids)
+	s.db.User(4).App(1).Message(10).Message(12)
+	eleven := s.db.User(5).App(2).NewMessage(11)
+
+	// user 5 guesses the foreign cursor 10: only its own message 11 is visible
+	s.withURL("http", "example.com", "/message/after", "after=10")
+	test.WithUser(s.ctx, 5)
+	s.a.CatchUpMessages(s.ctx)
+
+	expected := &model.PagedMessages{
+		Paging:   model.Paging{Limit: 100, Size: 1, Since: 11, Next: ""},
+		Messages: toExternalMessages([]*model.Message{&eleven}),
+	}
+	test.BodyEquals(s.T(), expected, s.recorder)
+}
+
+func (s *MessageSuite) Test_CatchUpMessages_BadRequestOnInvalidLimit() {
+	s.db.User(5)
+	test.WithUser(s.ctx, 5)
+	s.withURL("http", "example.com", "/message/after", "limit=0")
+	s.a.CatchUpMessages(s.ctx)
+
+	assert.Equal(s.T(), 400, s.recorder.Code)
+}
+
+func (s *MessageSuite) Test_CatchUpMessagesWithApplication() {
+	owner := s.db.User(5)
+	app1 := owner.App(1)
+	app2 := owner.App(2)
+	twenty := app1.NewMessage(20)
+	app2.NewMessage(21)
+	twentytwo := app1.NewMessage(22)
+
+	s.withURL("http", "example.com", "/application/1/message/after", "after=19")
+	test.WithUser(s.ctx, 5)
+	s.ctx.Params = gin.Params{{Key: "id", Value: "1"}}
+	s.a.CatchUpMessagesWithApplication(s.ctx)
+
+	expected := &model.PagedMessages{
+		Paging:   model.Paging{Limit: 100, Size: 2, Since: 22, Next: ""},
+		Messages: toExternalMessages([]*model.Message{&twenty, &twentytwo}),
+	}
+	test.BodyEquals(s.T(), expected, s.recorder)
+}
+
+func (s *MessageSuite) Test_CatchUpMessagesWithApplication_NextLink() {
+	user := s.db.User(5)
+	app := user.App(2)
+	var messages []*model.Message
+	for i := 10; i <= 13; i++ {
+		msg := app.NewMessage(uint(i))
+		messages = append(messages, &msg)
+	}
+
+	s.withURL("http", "example.com", "/application/2/message/after", "limit=2&after=9")
+	test.WithUser(s.ctx, 5)
+	s.ctx.Params = gin.Params{{Key: "id", Value: "2"}}
+	s.a.CatchUpMessagesWithApplication(s.ctx)
+
+	expected := &model.PagedMessages{
+		Paging:   model.Paging{Limit: 2, Size: 2, Since: 11, Next: "/application/2/message/after?after=11&limit=2"},
+		Messages: toExternalMessages(messages[:2]),
+	}
+	test.BodyEquals(s.T(), expected, s.recorder)
+}
+
+func (s *MessageSuite) Test_CatchUpMessagesWithApplication_WrongUser_NotFound() {
+	s.db.User(4)
+	s.db.User(5).App(2).NewMessage(10)
+
+	s.withURL("http", "example.com", "/application/2/message/after", "after=9")
+	test.WithUser(s.ctx, 4)
+	s.ctx.Params = gin.Params{{Key: "id", Value: "2"}}
+	s.a.CatchUpMessagesWithApplication(s.ctx)
+
+	assert.Equal(s.T(), 404, s.recorder.Code)
 }
 
 func (s *MessageSuite) withURL(scheme, host, path, query string) {

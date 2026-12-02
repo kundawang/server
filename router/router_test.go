@@ -14,6 +14,7 @@ import (
 	"github.com/gotify/server/v3/model"
 	"github.com/gotify/server/v3/test/testdb"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 )
 
@@ -360,6 +361,93 @@ func (s *IntegrationSuite) TestSendMessage() {
 	assert.Equal(s.T(), "backup done", msg.Title)
 	assert.Equal(s.T(), uint(1), msg.ID)
 	assert.Equal(s.T(), token.ID, msg.ApplicationID)
+}
+
+// TestCatchUpMessages exercises the forward catch-up query end to end:
+// fixed ids 10..14, id 12 deleted, page size 2 and message 15 published mid-pagination.
+func (s *IntegrationSuite) TestCatchUpMessages() {
+	adminApp := s.db.User(1).AppWithToken(1, "Acatchup")
+	for _, id := range []uint{10, 11, 12, 13, 14} {
+		adminApp.NewMessage(id)
+	}
+	require.NoError(s.T(), s.db.DeleteMessageByID(12))
+
+	// a second user with its own messages must not infer anything via cursors
+	otherApp := s.db.User(2).AppWithToken(2, "Aother")
+	otherApp.NewMessage(16)
+	s.db.User(2).ClientWithToken(1, "Cother")
+
+	get := func(rawURL string) *model.PagedMessages {
+		req := s.newRequest("GET", rawURL, "")
+		req.SetBasicAuth("admin", "pw")
+		res, err := client.Do(req)
+		assert.Nil(s.T(), err)
+		assert.Equal(s.T(), 200, res.StatusCode)
+		paged := &model.PagedMessages{}
+		assert.NoError(s.T(), json.NewDecoder(res.Body).Decode(paged))
+		return paged
+	}
+
+	// page 1: client only remembers id 10; the deleted 12 must not break ordering
+	page1 := get("message/after?limit=2&after=10")
+	assert.Equal(s.T(), []uint{11, 13}, pagedIDs(page1.Messages))
+	assert.Equal(s.T(), uint(13), page1.Paging.Since)
+	assert.Equal(s.T(), "/message/after?after=13&limit=2", page1.Paging.Next)
+
+	// message 15 is published while the client is working through the pages
+	adminApp.NewMessage(15)
+
+	// page 2: replay the exact next link; strict greater-than prevents duplicates;
+	// the two rows fill the page exactly, so no further next link is emitted
+	page2 := get(strings.TrimPrefix(page1.Paging.Next, "/"))
+	assert.Equal(s.T(), []uint{14, 15}, pagedIDs(page2.Messages))
+	assert.Equal(s.T(), uint(15), page2.Paging.Since)
+	assert.Equal(s.T(), "", page2.Paging.Next)
+
+	// page 3: no new messages -> empty page without next link
+	page3 := get("message/after?limit=2&after=15")
+	assert.Empty(s.T(), page3.Messages)
+	assert.Equal(s.T(), "", page3.Paging.Next)
+	assert.Equal(s.T(), uint(0), page3.Paging.Since)
+
+	// deleted cursor is valid: starting after a non-existing id simply skips the gap
+	gap := get("message/after?after=12")
+	assert.Equal(s.T(), []uint{13, 14, 15}, pagedIDs(gap.Messages))
+
+	// catching up without a cursor returns every visible message ascending
+	all := get("message/after")
+	assert.Equal(s.T(), []uint{10, 11, 13, 14, 15}, pagedIDs(all.Messages))
+
+	// the other client token cannot infer admin messages via a foreign cursor:
+	// after=10 only reveals its own message 16, never admin's 11/13/14/15
+	req := s.newRequest("GET", "message/after?after=10", "")
+	req.Header.Add("X-Gotify-Key", "Cother")
+	res, err := client.Do(req)
+	assert.Nil(s.T(), err)
+	assert.Equal(s.T(), 200, res.StatusCode)
+	paged := &model.PagedMessages{}
+	assert.NoError(s.T(), json.NewDecoder(res.Body).Decode(paged))
+	assert.Equal(s.T(), []uint{16}, pagedIDs(paged.Messages))
+
+	// application filtering: the app-scoped endpoint only returns that app's messages
+	appPage := get("application/1/message/after?limit=2&after=10")
+	assert.Equal(s.T(), []uint{11, 13}, pagedIDs(appPage.Messages))
+	assert.Equal(s.T(), "/application/1/message/after?after=13&limit=2", appPage.Paging.Next)
+
+	// another user's application is reported as not found, no existence can be inferred
+	req = s.newRequest("GET", "application/1/message/after", "")
+	req.Header.Add("X-Gotify-Key", "Cother")
+	res, err = client.Do(req)
+	assert.Nil(s.T(), err)
+	assert.Equal(s.T(), 404, res.StatusCode)
+}
+
+func pagedIDs(msgs []*model.MessageExternal) []uint {
+	ids := make([]uint, len(msgs))
+	for i, msg := range msgs {
+		ids[i] = msg.ID
+	}
+	return ids
 }
 
 func (s *IntegrationSuite) TestMaxBodyBytes() {

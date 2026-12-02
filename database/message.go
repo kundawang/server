@@ -50,6 +50,22 @@ func (d *GormDatabase) GetMessagesByUserSince(userID uint, limit int, since uint
 	return messages, err
 }
 
+// GetMessagesByUserAfter returns limited messages from a user with an ID greater than after,
+// ordered ascending by ID. The strict greater-than comparison makes the query safe against
+// deleted or otherwise unknown IDs: the caller always advances the cursor to the last
+// returned ID, so concurrent inserts and deletions can neither duplicate nor skip a message.
+func (d *GormDatabase) GetMessagesByUserAfter(userID uint, limit int, after uint) ([]*model.Message, error) {
+	var messages []*model.Message
+	err := d.DB.Joins("JOIN applications ON applications.user_id = ?", userID).
+		Where("messages.application_id = applications.id").
+		Where("messages.id > ?", after).
+		Order("messages.id asc").Limit(limit).Find(&messages).Error
+	if err == gorm.ErrRecordNotFound {
+		err = nil
+	}
+	return messages, err
+}
+
 // GetMessagesByApplication returns all messages from an application.
 func (d *GormDatabase) GetMessagesByApplication(tokenID uint) ([]*model.Message, error) {
 	var messages []*model.Message
@@ -69,6 +85,22 @@ func (d *GormDatabase) GetMessagesByApplicationSince(appID uint, limit int, sinc
 		db = db.Where("messages.id < ?", since)
 	}
 	err := db.Find(&messages).Error
+	if err == gorm.ErrRecordNotFound {
+		err = nil
+	}
+	return messages, err
+}
+
+// GetMessagesByApplicationAfter returns limited messages from an application with an ID
+// greater than after, ordered ascending by ID. The strict greater-than comparison makes
+// the query safe against deleted or otherwise unknown IDs: the caller always advances the
+// cursor to the last returned ID, so concurrent inserts and deletions can neither duplicate
+// nor skip a message.
+func (d *GormDatabase) GetMessagesByApplicationAfter(appID uint, limit int, after uint) ([]*model.Message, error) {
+	var messages []*model.Message
+	err := d.DB.Where("application_id = ?", appID).
+		Where("messages.id > ?", after).
+		Order("messages.id asc").Limit(limit).Find(&messages).Error
 	if err == gorm.ErrRecordNotFound {
 		err = nil
 	}

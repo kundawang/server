@@ -228,6 +228,7 @@ func Create(db *database.GormDatabase, vInfo *model.VersionInfo, conf *config.Co
 			tokenMessage := app.Group("/:id/message")
 			{
 				tokenMessage.GET("", messageHandler.GetMessagesWithApplication)
+				tokenMessage.GET("/after", messageHandler.CatchUpMessagesWithApplication)
 				tokenMessage.DELETE("", messageHandler.DeleteMessageWithApplication)
 			}
 		}
@@ -242,6 +243,7 @@ func Create(db *database.GormDatabase, vInfo *model.VersionInfo, conf *config.Co
 		message := clientAuth.Group("/message")
 		{
 			message.GET("", messageHandler.GetMessages)
+			message.GET("/after", messageHandler.CatchUpMessages)
 			message.DELETE("", messageHandler.DeleteMessages)
 			message.DELETE("/:id", messageHandler.DeleteMessage)
 		}

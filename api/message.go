@@ -17,8 +17,10 @@ import (
 // The MessageDatabase interface for encapsulating database access.
 type MessageDatabase interface {
 	GetMessagesByApplicationSince(appID uint, limit int, since uint) ([]*model.Message, error)
+	GetMessagesByApplicationAfter(appID uint, limit int, after uint) ([]*model.Message, error)
 	GetApplicationByID(id uint) (*model.Application, error)
 	GetMessagesByUserSince(userID uint, limit int, since uint) ([]*model.Message, error)
+	GetMessagesByUserAfter(userID uint, limit int, after uint) ([]*model.Message, error)
 	DeleteMessageByID(id uint) error
 	GetMessageByID(id uint) (*model.Message, error)
 	DeleteMessagesByUser(userID uint) error
@@ -42,6 +44,14 @@ type MessageAPI struct {
 type pagingParams struct {
 	Limit int  `form:"limit" binding:"min=1,max=200"`
 	Since uint `form:"since" binding:"min=0"`
+}
+
+// catchUpParams holds the parameters of a forward catch-up query. After is the ID of the
+// last message the client has already seen: only messages with a strictly greater ID are
+// returned, in ascending order.
+type catchUpParams struct {
+	Limit int  `form:"limit" binding:"min=1,max=200"`
+	After uint `form:"after" binding:"min=0"`
 }
 
 // GetMessages returns all messages from a user.
@@ -120,6 +130,183 @@ func withPaging(ctx *gin.Context, f func(pagingParams *pagingParams)) {
 	if err := ctx.MustBindWith(params, binding.Query); err == nil {
 		f(params)
 	}
+}
+
+func withCatchUpPaging(ctx *gin.Context, f func(params *catchUpParams)) {
+	params := &catchUpParams{Limit: 100}
+	if err := ctx.MustBindWith(params, binding.Query); err == nil {
+		f(params)
+	}
+}
+
+// buildCatchUpPaging builds the response of an ascending catch-up query. The query is run
+// with limit+1 so that an extra row signals another page. The cursor of the next link is the
+// ID of the last returned message; because the database filter is strictly greater than the
+// cursor, replaying a link can never return the same message twice, and a message inserted
+// while the client pages is simply picked up on the following request.
+func buildCatchUpPaging(ctx *gin.Context, paging *catchUpParams, messages []*model.Message) *model.PagedMessages {
+	next := ""
+	since := uint(0)
+	useMessages := messages
+	if len(messages) > paging.Limit {
+		useMessages = messages[:len(messages)-1]
+		since = useMessages[len(useMessages)-1].ID
+		query := url.Values{}
+		query.Add("limit", strconv.Itoa(paging.Limit))
+		query.Add("after", strconv.FormatUint(uint64(since), 10))
+		next = ctx.Request.URL.Path + "?" + query.Encode()
+	} else if len(useMessages) > 0 {
+		since = useMessages[len(useMessages)-1].ID
+	}
+	return &model.PagedMessages{
+		Paging:   model.Paging{Size: len(useMessages), Limit: paging.Limit, Next: next, Since: since},
+		Messages: toExternalMessages(useMessages),
+	}
+}
+
+// CatchUpMessages returns the messages of the authenticated user whose ID is greater than
+// the after cursor, ordered ascending by ID. It lets a client that only remembers its last
+// received message ID fetch everything it missed while being offline.
+// swagger:operation GET /message/after message catchUpMessages
+//
+// Return all messages with an ID greater than the after cursor, ordered ascending by ID.
+//
+// Use this endpoint to catch up on messages that were published while the client was
+// offline: pass the ID of the last message the client has already seen as the `after`
+// cursor and follow the `paging.next` links until the response contains no messages.
+// The message with the cursor ID itself is never returned, so replaying a cursor cannot
+// produce duplicates. A cursor that points to a deleted or otherwise unknown message is
+// valid: the first visible message with a greater ID is returned. Messages of other users
+// are never visible through this endpoint.
+//
+// This endpoint does not change the descending `since` semantics of GET /message.
+//
+//	---
+//	produces: [application/json]
+//	security: [clientTokenAuthorizationHeader: [], clientTokenHeader: [], clientTokenQuery: [], basicAuth: []]
+//	parameters:
+//	- name: limit
+//	  in: query
+//	  description: the maximal amount of messages to return
+//	  required: false
+//	  maximum: 200
+//	  minimum: 1
+//	  default: 100
+//	  type: integer
+//	- name: after
+//	  in: query
+//	  description: the ID of the last message the client already has; only messages with a greater ID are returned
+//	  minimum: 0
+//	  required: false
+//	  type: integer
+//	  format: int64
+//	responses:
+//	  200:
+//	    description: Ok
+//	    schema:
+//	        $ref: "#/definitions/PagedMessages"
+//	  400:
+//	    description: Bad Request
+//	    schema:
+//	        $ref: "#/definitions/Error"
+//	  401:
+//	    description: Unauthorized
+//	    schema:
+//	        $ref: "#/definitions/Error"
+//	  403:
+//	    description: Forbidden
+//	    schema:
+//	        $ref: "#/definitions/Error"
+func (a *MessageAPI) CatchUpMessages(ctx *gin.Context) {
+	userID := auth.GetUserID(ctx)
+	withCatchUpPaging(ctx, func(params *catchUpParams) {
+		// the +1 is used to check if there are more messages and will be removed on buildCatchUpPaging
+		messages, err := a.DB.GetMessagesByUserAfter(userID, params.Limit+1, params.After)
+		if success := successOrAbort(ctx, 500, err); !success {
+			return
+		}
+		ctx.JSON(200, buildCatchUpPaging(ctx, params, messages))
+	})
+}
+
+// CatchUpMessagesWithApplication returns the messages of a specific application whose ID is
+// greater than the after cursor, ordered ascending by ID.
+// swagger:operation GET /application/{id}/message/after message catchUpAppMessages
+//
+// Return all messages of a specific application with an ID greater than the after cursor, ordered ascending by ID.
+//
+// The message with the cursor ID itself is never returned, so replaying a cursor cannot
+// produce duplicates. A cursor that points to a deleted or otherwise unknown message is
+// valid: the first visible message with a greater ID is returned. Applications owned by
+// other users are reported as not found and their messages cannot be inferred.
+//
+// This endpoint does not change the descending `since` semantics of GET /application/{id}/message.
+//
+//	---
+//	produces: [application/json]
+//	security: [clientTokenAuthorizationHeader: [], clientTokenHeader: [], clientTokenQuery: [], basicAuth: []]
+//	parameters:
+//	- name: id
+//	  in: path
+//	  description: the application id
+//	  required: true
+//	  type: integer
+//	  format: int64
+//	- name: limit
+//	  in: query
+//	  description: the maximal amount of messages to return
+//	  required: false
+//	  maximum: 200
+//	  minimum: 1
+//	  default: 100
+//	  type: integer
+//	- name: after
+//	  in: query
+//	  description: the ID of the last message the client already has; only messages with a greater ID are returned
+//	  minimum: 0
+//	  required: false
+//	  type: integer
+//	  format: int64
+//	responses:
+//	  200:
+//	    description: Ok
+//	    schema:
+//	        $ref: "#/definitions/PagedMessages"
+//	  400:
+//	    description: Bad Request
+//	    schema:
+//	        $ref: "#/definitions/Error"
+//	  401:
+//	    description: Unauthorized
+//	    schema:
+//	        $ref: "#/definitions/Error"
+//	  403:
+//	    description: Forbidden
+//	    schema:
+//	        $ref: "#/definitions/Error"
+//	  404:
+//	    description: Not Found
+//	    schema:
+//	        $ref: "#/definitions/Error"
+func (a *MessageAPI) CatchUpMessagesWithApplication(ctx *gin.Context) {
+	withID(ctx, "id", func(id uint) {
+		withCatchUpPaging(ctx, func(params *catchUpParams) {
+			app, err := a.DB.GetApplicationByID(id)
+			if success := successOrAbort(ctx, 500, err); !success {
+				return
+			}
+			if app != nil && app.UserID == auth.GetUserID(ctx) {
+				// the +1 is used to check if there are more messages and will be removed on buildCatchUpPaging
+				messages, err := a.DB.GetMessagesByApplicationAfter(id, params.Limit+1, params.After)
+				if success := successOrAbort(ctx, 500, err); !success {
+					return
+				}
+				ctx.JSON(200, buildCatchUpPaging(ctx, params, messages))
+			} else {
+				ctx.AbortWithError(404, errors.New("application does not exist"))
+			}
+		})
+	})
 }
 
 // GetMessagesWithApplication returns all messages from a specific application.

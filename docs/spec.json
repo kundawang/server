@@ -588,6 +588,92 @@
         }
       }
     },
+    "/application/{id}/message/after": {
+      "get": {
+        "security": [
+          {
+            "clientTokenAuthorizationHeader": []
+          },
+          {
+            "clientTokenHeader": []
+          },
+          {
+            "clientTokenQuery": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "description": "The message with the cursor ID itself is never returned, so replaying a cursor cannot\nproduce duplicates. A cursor that points to a deleted or otherwise unknown message is\nvalid: the first visible message with a greater ID is returned. Applications owned by\nother users are reported as not found and their messages cannot be inferred.\n\nThis endpoint does not change the descending `since` semantics of GET /application/{id}/message.",
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "message"
+        ],
+        "summary": "Return all messages of a specific application with an ID greater than the after cursor, ordered ascending by ID.",
+        "operationId": "catchUpAppMessages",
+        "parameters": [
+          {
+            "type": "integer",
+            "format": "int64",
+            "description": "the application id",
+            "name": "id",
+            "in": "path",
+            "required": true
+          },
+          {
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer",
+            "default": 100,
+            "description": "the maximal amount of messages to return",
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "minimum": 0,
+            "type": "integer",
+            "format": "int64",
+            "description": "the ID of the last message the client already has; only messages with a greater ID are returned",
+            "name": "after",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ok",
+            "schema": {
+              "$ref": "#/definitions/PagedMessages"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
     "/application/{id}/security": {
       "put": {
         "security": [
@@ -1621,6 +1707,78 @@
         "responses": {
           "200": {
             "description": "Ok"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
+    "/message/after": {
+      "get": {
+        "security": [
+          {
+            "clientTokenAuthorizationHeader": []
+          },
+          {
+            "clientTokenHeader": []
+          },
+          {
+            "clientTokenQuery": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "description": "Use this endpoint to catch up on messages that were published while the client was\noffline: pass the ID of the last message the client has already seen as the `after`\ncursor and follow the `paging.next` links until the response contains no messages.\nThe message with the cursor ID itself is never returned, so replaying a cursor cannot\nproduce duplicates. A cursor that points to a deleted or otherwise unknown message is\nvalid: the first visible message with a greater ID is returned. Messages of other users\nare never visible through this endpoint.\n\nThis endpoint does not change the descending `since` semantics of GET /message.",
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "message"
+        ],
+        "summary": "Return all messages with an ID greater than the after cursor, ordered ascending by ID.",
+        "operationId": "catchUpMessages",
+        "parameters": [
+          {
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer",
+            "default": 100,
+            "description": "the maximal amount of messages to return",
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "minimum": 0,
+            "type": "integer",
+            "format": "int64",
+            "description": "the ID of the last message the client already has; only messages with a greater ID are returned",
+            "name": "after",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ok",
+            "schema": {
+              "$ref": "#/definitions/PagedMessages"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
           },
           "401": {
             "description": "Unauthorized",
