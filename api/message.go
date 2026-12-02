@@ -332,8 +332,13 @@ func (a *MessageAPI) DeleteMessage(ctx *gin.Context) {
 // When authenticating with an application token, the application is derived from the
 // token and any "appid" in the body is ignored.
 //
+// Structured extras are accepted with the JSON body ("extras" object) and with
+// query/form submissions by encoding the nested extras document in parameter
+// keys (see the CreateMessage model documentation for the path grammar and
+// conflict rules).
+//
 //	---
-//	consumes: [application/json]
+//	consumes: [application/json, application/x-www-form-urlencoded, multipart/form-data]
 //	produces: [application/json]
 //	security: [appTokenAuthorizationHeader: [], appTokenHeader: [], appTokenQuery: [], clientTokenAuthorizationHeader: [], clientTokenHeader: [], clientTokenQuery: [], basicAuth: []]
 //	parameters:
@@ -364,6 +369,29 @@ func (a *MessageAPI) CreateMessage(ctx *gin.Context) {
 	message := model.CreateMessage{}
 	if err := ctx.Bind(&message); err != nil {
 		return
+	}
+
+	// The JSON binder already decoded message.Extras from a JSON body. For the
+	// query/form submission channels, structured extras are encoded in the
+	// parameter keys (see message_extras.go) and are decoded here with strict
+	// duplicate and conflict rules. All validation happens before the message
+	// is persisted and broadcast.
+	if ctx.ContentType() == binding.MIMEJSON {
+		if err := rejectExtrasInJSONQuery(ctx); err != nil {
+			ctx.AbortWithError(400, err)
+			return
+		}
+	} else {
+		if err := rejectDuplicateMessageFields(ctx); err != nil {
+			ctx.AbortWithError(400, err)
+			return
+		}
+		extras, err := decodeRequestExtras(ctx)
+		if err != nil {
+			ctx.AbortWithError(400, err)
+			return
+		}
+		message.Extras = extras
 	}
 
 	app := auth.GetApplication(ctx)

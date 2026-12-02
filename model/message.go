@@ -49,7 +49,17 @@ type MessageExternal struct {
 	Priority *int `form:"priority" query:"priority" json:"priority"`
 	// The extra data sent along the message.
 	//
-	// The extra fields are stored in a key-value scheme. Only accepted in CreateMessage requests with application/json content-type.
+	// The extra fields are stored in a key-value scheme. With
+	// application/json the extras are given as a nested JSON object. With
+	// application/x-www-form-urlencoded, multipart/form-data or URL query
+	// parameters the same structure is encoded in parameter keys using dot or
+	// bracket paths: "extras[<namespace>::<action>][<nestedKey>]=<value>" or
+	// directly "<namespace>::<action>.<nestedKey>=<value>" (e.g.
+	// "client::notification.click.url=https://example.com"). Digit-only
+	// segments are array indices and empty "[]" segments append array
+	// elements; values are percent-decoded strings. Duplicate paths and
+	// scalar/container conflicts are rejected with 400 instead of being
+	// merged or overwritten.
 	//
 	// The keys should be in the following format: &lt;top-namespace&gt;::[&lt;sub-namespace&gt;::]&lt;action&gt;
 	//
@@ -91,7 +101,15 @@ type CreateMessage struct {
 	Priority *int `form:"priority" query:"priority" json:"priority"`
 	// The extra data sent along the message.
 	//
-	// The extra fields are stored in a key-value scheme. Only accepted in CreateMessage requests with application/json content-type.
+	// The extra fields are stored in a key-value scheme. With
+	// application/json the extras are given as a nested JSON object. With
+	// application/x-www-form-urlencoded, multipart/form-data or URL query
+	// parameters the same structure is encoded in parameter keys using dot or
+	// bracket paths (for example "extras[client::notification][click][url]"
+	// or "client::display.contentType"). Digit-only segments are array
+	// indices and empty "[]" segments append array elements; values are
+	// percent-decoded strings. Duplicate paths and scalar/container conflicts
+	// are rejected with 400.
 	//
 	// The keys should be in the following format: &lt;top-namespace&gt;::[&lt;sub-namespace&gt;::]&lt;action&gt;
 	//

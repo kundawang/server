@@ -1545,9 +1545,11 @@
             "basicAuth": []
           }
         ],
-        "description": "__NOTE__: When authenticating with a client token or basic auth, the request body\nmust include \"appid\" referencing an application owned by the authenticated user.\nWhen authenticating with an application token, the application is derived from the\ntoken and any \"appid\" in the body is ignored.",
+        "description": "__NOTE__: When authenticating with a client token or basic auth, the request body\nmust include \"appid\" referencing an application owned by the authenticated user.\nWhen authenticating with an application token, the application is derived from the\ntoken and any \"appid\" in the body is ignored.\n\nStructured extras are accepted with the JSON body (\"extras\" object) and with\nquery/form submissions by encoding the nested extras document in parameter\nkeys (see the CreateMessage model documentation for the path grammar and\nconflict rules).",
         "consumes": [
-          "application/json"
+          "application/json",
+          "application/x-www-form-urlencoded",
+          "multipart/form-data"
         ],
         "produces": [
           "application/json"
@@ -2768,7 +2770,7 @@
           "example": 5
         },
         "extras": {
-          "description": "The extra data sent along the message.\n\nThe extra fields are stored in a key-value scheme. Only accepted in CreateMessage requests with application/json content-type.\n\nThe keys should be in the following format: \u0026lt;top-namespace\u0026gt;::[\u0026lt;sub-namespace\u0026gt;::]\u0026lt;action\u0026gt;\n\nThese namespaces are reserved and might be used in the official clients: gotify android ios web server client. Do not use them for other purposes.",
+          "description": "The extra data sent along the message.\n\nThe extra fields are stored in a key-value scheme. With\napplication/json the extras are given as a nested JSON object. With\napplication/x-www-form-urlencoded, multipart/form-data or URL query\nparameters the same structure is encoded in parameter keys using dot or\nbracket paths (for example \"extras[client::notification][click][url]\"\nor \"client::display.contentType\"). Digit-only segments are array\nindices and empty \"[]\" segments append array elements; values are\npercent-decoded strings. Duplicate paths and scalar/container conflicts\nare rejected with 400.\n\nThe keys should be in the following format: \u0026lt;top-namespace\u0026gt;::[\u0026lt;sub-namespace\u0026gt;::]\u0026lt;action\u0026gt;\n\nThese namespaces are reserved and might be used in the official clients: gotify android ios web server client. Do not use them for other purposes.",
           "type": "object",
           "additionalProperties": {},
           "x-go-name": "Extras",
@@ -3043,7 +3045,7 @@
           "example": "2018-02-27T19:36:10.5045044+01:00"
         },
         "extras": {
-          "description": "The extra data sent along the message.\n\nThe extra fields are stored in a key-value scheme. Only accepted in CreateMessage requests with application/json content-type.\n\nThe keys should be in the following format: \u0026lt;top-namespace\u0026gt;::[\u0026lt;sub-namespace\u0026gt;::]\u0026lt;action\u0026gt;\n\nThese namespaces are reserved and might be used in the official clients: gotify android ios web server client. Do not use them for other purposes.",
+          "description": "The extra data sent along the message.\n\nThe extra fields are stored in a key-value scheme. With\napplication/json the extras are given as a nested JSON object. With\napplication/x-www-form-urlencoded, multipart/form-data or URL query\nparameters the same structure is encoded in parameter keys using dot or\nbracket paths: \"extras[\u003cnamespace\u003e::\u003caction\u003e][\u003cnestedKey\u003e]=\u003cvalue\u003e\" or\ndirectly \"\u003cnamespace\u003e::\u003caction\u003e.\u003cnestedKey\u003e=\u003cvalue\u003e\" (e.g.\n\"client::notification.click.url=https://example.com\"). Digit-only\nsegments are array indices and empty \"[]\" segments append array\nelements; values are percent-decoded strings. Duplicate paths and\nscalar/container conflicts are rejected with 400 instead of being\nmerged or overwritten.\n\nThe keys should be in the following format: \u0026lt;top-namespace\u0026gt;::[\u0026lt;sub-namespace\u0026gt;::]\u0026lt;action\u0026gt;\n\nThese namespaces are reserved and might be used in the official clients: gotify android ios web server client. Do not use them for other purposes.",
           "type": "object",
           "additionalProperties": {},
           "x-go-name": "Extras",
