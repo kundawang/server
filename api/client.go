@@ -265,6 +265,87 @@ func (a *ClientAPI) DeleteClient(ctx *gin.Context) {
 	})
 }
 
+// UpdateClientSecurity performs security updates on a client.
+// swagger:operation PUT /client/{id}/security client updateClientSecurity
+//
+// Perform security updates on a client.
+//
+// Requires elevated authentication.
+//
+//	---
+//	consumes: [application/json]
+//	produces: [application/json]
+//	security: [clientTokenAuthorizationHeader: [], clientTokenHeader: [], clientTokenQuery: [], basicAuth: []]
+//	parameters:
+//	- name: body
+//	  in: body
+//	  description: security update action descriptor
+//	  required: true
+//	  schema:
+//	    $ref: "#/definitions/SecurityUpdateAction"
+//	- name: id
+//	  in: path
+//	  description: the client id
+//	  required: true
+//	  type: integer
+//	  format: int64
+//	responses:
+//	  200:
+//	    description: Ok
+//	    schema:
+//	        $ref: "#/definitions/SecurityUpdateActionResponse"
+//	  400:
+//	    description: Bad Request
+//	    schema:
+//	        $ref: "#/definitions/Error"
+//	  401:
+//	    description: Unauthorized
+//	    schema:
+//	        $ref: "#/definitions/Error"
+//	  403:
+//	    description: Forbidden
+//	    schema:
+//	        $ref: "#/definitions/Error"
+//	  404:
+//	    description: Not Found
+//	    schema:
+//	        $ref: "#/definitions/Error"
+//	  500:
+//	    description: Server Error
+//	    schema:
+//	        $ref: "#/definitions/Error"
+func (a *ClientAPI) UpdateClientSecurity(ctx *gin.Context) {
+	withID(ctx, "id", func(id uint) {
+		client, err := a.DB.GetClientByID(id)
+		if success := successOrAbort(ctx, 500, err); !success {
+			return
+		}
+		if client == nil || client.UserID != auth.GetUserID(ctx) {
+			ctx.AbortWithError(404, fmt.Errorf("client with id %d doesn't exists", id))
+			return
+		}
+
+		action := model.SecurityUpdateAction{}
+		response := model.SecurityUpdateActionResponse{}
+		if err := ctx.Bind(&action); err == nil {
+			if action.RegenerateToken {
+				oldToken := client.Token
+				tokenPublic, tokenPrivate := generateClientToken()
+				client.Token = tokenPublic
+				if success := successOrAbort(ctx, 500, a.DB.UpdateClient(client)); !success {
+					return
+				}
+				// The old token is invalid from here on, drop sessions still using it.
+				a.NotifyDeleted(client.UserID, oldToken)
+				response.RegenerateToken = &model.RegenerateTokenResponse{
+					Token: tokenPrivate,
+				}
+			}
+			ctx.JSON(200, response)
+		}
+	})
+}
+
 // swagger:operation POST /client/{id}/elevate client elevateClient
 //
 // Elevate a client session.

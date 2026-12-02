@@ -26,11 +26,12 @@ func TestClientSuite(t *testing.T) {
 
 type ClientSuite struct {
 	suite.Suite
-	db       *testdb.Database
-	a        *ClientAPI
-	ctx      *gin.Context
-	recorder *httptest.ResponseRecorder
-	notified bool
+	db            *testdb.Database
+	a             *ClientAPI
+	ctx           *gin.Context
+	recorder      *httptest.ResponseRecorder
+	notified      bool
+	notifiedToken string
 }
 
 func (s *ClientSuite) BeforeTest(suiteName, testName string) {
@@ -40,11 +41,13 @@ func (s *ClientSuite) BeforeTest(suiteName, testName string) {
 	s.ctx, _ = gin.CreateTestContext(s.recorder)
 	withURL(s.ctx, "http", "example.com")
 	s.notified = false
+	s.notifiedToken = ""
 	s.a = &ClientAPI{DB: s.db, NotifyDeleted: s.notify}
 }
 
-func (s *ClientSuite) notify(uint, string) {
+func (s *ClientSuite) notify(_ uint, token string) {
 	s.notified = true
+	s.notifiedToken = token
 }
 
 func (s *ClientSuite) AfterTest(suiteName, testName string) {
@@ -403,6 +406,123 @@ func (s *ClientSuite) Test_ElevateClient_clampsHugeDuration() {
 func (s *ClientSuite) withFormData(formData string) {
 	s.ctx.Request = httptest.NewRequest("POST", "/token", strings.NewReader(formData))
 	s.ctx.Request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+}
+
+func (s *ClientSuite) withSecurityRequest(id uint, body string) {
+	s.ctx.AddParam("id", fmt.Sprintf("%d", id))
+	s.ctx.Request = httptest.NewRequest("PUT", "/client/ignored/security", strings.NewReader(body))
+	s.ctx.Request.Header.Set("Content-Type", "application/json")
+}
+
+func (s *ClientSuite) Test_UpdateClientSecurity_regenerateToken_rotatesLegacyToken() {
+	s.db.User(5).ClientWithToken(1, "legacyclienttoken")
+
+	test.WithUser(s.ctx, 5)
+	s.withSecurityRequest(1, `{"regenerateToken":true}`)
+
+	s.a.UpdateClientSecurity(s.ctx)
+
+	assert.Equal(s.T(), 200, s.recorder.Code)
+	bodyBytes, err := io.ReadAll(s.recorder.Body)
+	assert.Nil(s.T(), err)
+	var got model.SecurityUpdateActionResponse
+	assert.Nil(s.T(), json.Unmarshal(bodyBytes, &got))
+	if assert.NotNil(s.T(), got.RegenerateToken) {
+		// The new token is returned once, in the new (enhanced) format.
+		tokenParsed, err := auth.ParseEnhancedToken(got.RegenerateToken.Token)
+		assert.Nil(s.T(), err)
+		if client, err := s.db.GetClientByID(1); assert.NoError(s.T(), err) {
+			// Only the public form is persisted.
+			assert.Equal(s.T(), tokenParsed.PublicForm(), client.Token)
+			assert.NotEqual(s.T(), got.RegenerateToken.Token, client.Token)
+		}
+	}
+	// The old token is immediately invalid.
+	if old, err := s.db.GetClientByToken("legacyclienttoken"); assert.NoError(s.T(), err) {
+		assert.Nil(s.T(), old)
+	}
+	// Sessions using the old token are dropped.
+	assert.True(s.T(), s.notified)
+	assert.Equal(s.T(), "legacyclienttoken", s.notifiedToken)
+}
+
+func (s *ClientSuite) Test_UpdateClientSecurity_regenerateToken_rotatesEnhancedToken() {
+	oldPublic, oldPrivate := generateClientToken()
+	s.db.User(5).ClientWithToken(1, oldPublic)
+
+	test.WithUser(s.ctx, 5)
+	s.withSecurityRequest(1, `{"regenerateToken":true}`)
+
+	s.a.UpdateClientSecurity(s.ctx)
+
+	assert.Equal(s.T(), 200, s.recorder.Code)
+	bodyBytes, err := io.ReadAll(s.recorder.Body)
+	assert.Nil(s.T(), err)
+	var got model.SecurityUpdateActionResponse
+	assert.Nil(s.T(), json.Unmarshal(bodyBytes, &got))
+	if assert.NotNil(s.T(), got.RegenerateToken) {
+		tokenParsed, err := auth.ParseEnhancedToken(got.RegenerateToken.Token)
+		assert.Nil(s.T(), err)
+		assert.NotEqual(s.T(), oldPublic, tokenParsed.PublicForm())
+		if client, err := s.db.GetClientByID(1); assert.NoError(s.T(), err) {
+			assert.Equal(s.T(), tokenParsed.PublicForm(), client.Token)
+		}
+	}
+	// Neither the old private token nor the old stored (public) form resolves anymore.
+	if old, err := s.db.GetClientByToken(oldPublic); assert.NoError(s.T(), err) {
+		assert.Nil(s.T(), old)
+	}
+	oldParsed, err := auth.ParseEnhancedToken(oldPrivate)
+	assert.Nil(s.T(), err)
+	if old, err := s.db.GetClientByToken(oldParsed.PublicForm()); assert.NoError(s.T(), err) {
+		assert.Nil(s.T(), old)
+	}
+	assert.True(s.T(), s.notified)
+	assert.Equal(s.T(), oldPublic, s.notifiedToken)
+}
+
+func (s *ClientSuite) Test_UpdateClientSecurity_noActionKeepsToken() {
+	s.db.User(5).ClientWithToken(1, "legacyclienttoken")
+
+	test.WithUser(s.ctx, 5)
+	s.withSecurityRequest(1, `{"regenerateToken":false}`)
+
+	s.a.UpdateClientSecurity(s.ctx)
+
+	assert.Equal(s.T(), 200, s.recorder.Code)
+	test.BodyEquals(s.T(), &model.SecurityUpdateActionResponse{}, s.recorder)
+	if client, err := s.db.GetClientByID(1); assert.NoError(s.T(), err) {
+		assert.Equal(s.T(), "legacyclienttoken", client.Token)
+	}
+	assert.False(s.T(), s.notified)
+}
+
+func (s *ClientSuite) Test_UpdateClientSecurity_expectNotFoundOnCurrentUserIsNotOwner() {
+	s.db.User(5).ClientWithToken(1, "legacyclienttoken")
+	s.db.User(2)
+
+	test.WithUser(s.ctx, 2)
+	s.withSecurityRequest(1, `{"regenerateToken":true}`)
+
+	s.a.UpdateClientSecurity(s.ctx)
+
+	assert.Equal(s.T(), 404, s.recorder.Code)
+	if client, err := s.db.GetClientByID(1); assert.NoError(s.T(), err) {
+		assert.Equal(s.T(), "legacyclienttoken", client.Token)
+	}
+	assert.False(s.T(), s.notified)
+}
+
+func (s *ClientSuite) Test_UpdateClientSecurity_expectNotFound() {
+	s.db.User(5)
+
+	test.WithUser(s.ctx, 5)
+	s.withSecurityRequest(8, `{"regenerateToken":true}`)
+
+	s.a.UpdateClientSecurity(s.ctx)
+
+	assert.Equal(s.T(), 404, s.recorder.Code)
+	assert.False(s.T(), s.notified)
 }
 
 func (s *ClientSuite) withElevateRequest(id uint, durationSeconds int) {

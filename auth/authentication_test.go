@@ -149,6 +149,42 @@ func (s *AuthenticationSuite) TestOrphanedClientToken() {
 	s.assertHeaderRequest("X-Gotify-Key", "clienttoken_orphan_elevated", s.auth.OptionalAdmin, 403)
 }
 
+func (s *AuthenticationSuite) TestEnhancedTokens() {
+	user, err := s.DB.GetUserByName("existing")
+	require.NoError(s.T(), err)
+	require.NotNil(s.T(), user)
+
+	appPublic, appPrivate := GenerateApplicationToken()
+	require.NoError(s.T(), s.DB.CreateApplication(&model.Application{Token: appPublic, Name: "enhanced app", UserID: user.ID}))
+	clientPublic, clientPrivate := GenerateClientToken()
+	require.NoError(s.T(), s.DB.CreateClient(&model.Client{Token: clientPublic, Name: "enhanced client", UserID: user.ID}))
+
+	// The private form (returned only once at creation) authenticates.
+	s.assertHeaderRequest("X-Gotify-Key", appPrivate, s.auth.RequireApplicationToken, 200)
+	s.assertHeaderRequest("X-Gotify-Key", clientPrivate, s.auth.RequireClient, 200)
+
+	// The stored public form (what a database leak exposes) must not authenticate.
+	s.assertHeaderRequest("X-Gotify-Key", appPublic, s.auth.RequireApplicationToken, 401)
+	s.assertHeaderRequest("X-Gotify-Key", clientPublic, s.auth.RequireClient, 401)
+
+	// The signed form authenticates as well.
+	appParsed, err := ParseEnhancedToken(appPrivate)
+	require.NoError(s.T(), err)
+	appSigned, err := appParsed.Sign(timeNow().Unix())
+	require.NoError(s.T(), err)
+	s.assertHeaderRequest("X-Gotify-Key", appSigned.String(), s.auth.RequireApplicationToken, 200)
+
+	clientParsed, err := ParseEnhancedToken(clientPrivate)
+	require.NoError(s.T(), err)
+	clientSigned, err := clientParsed.Sign(timeNow().Unix())
+	require.NoError(s.T(), err)
+	s.assertHeaderRequest("X-Gotify-Key", clientSigned.String(), s.auth.RequireClient, 200)
+
+	// Token type boundaries are kept: an application token is not a client token and vice versa.
+	s.assertHeaderRequest("X-Gotify-Key", appPrivate, s.auth.RequireClient, 401)
+	s.assertHeaderRequest("X-Gotify-Key", clientPrivate, s.auth.RequireApplicationToken, 401)
+}
+
 func (s *AuthenticationSuite) TestHeaderApiKeyToken() {
 	// not existing token
 	s.assertHeaderRequest("X-Gotify-Key", "ergerogerg", s.auth.RequireApplicationToken, 401)

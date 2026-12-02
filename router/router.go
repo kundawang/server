@@ -257,6 +257,7 @@ func Create(db *database.GormDatabase, vInfo *model.VersionInfo, conf *config.Co
 		clientElevated.POST("/client/:id/elevate", clientHandler.ElevateClient)
 		clientElevated.DELETE("/application/:id", applicationHandler.DeleteApplication)
 		clientElevated.PUT("/application/:id/security", applicationHandler.UpdateApplicationSecurity)
+		clientElevated.PUT("/client/:id/security", clientHandler.UpdateClientSecurity)
 		clientElevated.DELETE("/client/:id", clientHandler.DeleteClient)
 		clientElevated.POST("/current/user/password", userHandler.ChangePassword)
 	}
