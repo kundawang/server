@@ -244,6 +244,8 @@ func Create(db *database.GormDatabase, vInfo *model.VersionInfo, conf *config.Co
 			message.GET("", messageHandler.GetMessages)
 			message.DELETE("", messageHandler.DeleteMessages)
 			message.DELETE("/:id", messageHandler.DeleteMessage)
+			message.POST("/:id/archive", messageHandler.ArchiveMessage)
+			message.POST("/:id/unarchive", messageHandler.UnarchiveMessage)
 		}
 
 		clientAuth.GET("/stream", streamHandler.Handle)

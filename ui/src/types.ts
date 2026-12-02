@@ -44,6 +44,7 @@ export interface IMessage {
     date: string;
     image?: string;
     extras?: IMessageExtras;
+    archived: boolean;
 }
 
 export interface IMessageExtras {

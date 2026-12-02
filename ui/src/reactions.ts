@@ -20,14 +20,16 @@ export const registerReactions = (stores: StoreMapping) => {
 
     const loadAll = () => {
         stores.wsStore.listen((message) => {
-            stores.messagesStore.publishSingleMessage(message);
-            Notifications.notifyNewMessage(message);
-            if (message.priority >= 4 && Date.now() > lastAudio + AUDIO_REPEAT_DELAY) {
-                lastAudio = Date.now();
+            stores.messagesStore.publishRealtimeMessage(message);
+            if (!stores.messagesStore.knownMessage(message.id)) {
+                Notifications.notifyNewMessage(message);
+                if (message.priority >= 4 && Date.now() > lastAudio + AUDIO_REPEAT_DELAY) {
+                    lastAudio = Date.now();
 
-                audio ??= new Audio('static/notification.ogg');
-                audio.currentTime = 0;
-                audio.play();
+                    audio ??= new Audio('static/notification.ogg');
+                    audio.currentTime = 0;
+                    audio.play();
+                }
             }
         });
         stores.appStore.refresh();

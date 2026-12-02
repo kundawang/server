@@ -200,6 +200,28 @@ func (mb *MessageBuilder) NewMessage(id uint) model.Message {
 	return message
 }
 
+// NewArchivedMessage creates an archived message and returns the message.
+func (mb *MessageBuilder) NewArchivedMessage(id uint) model.Message {
+	message := model.Message{ID: id, ApplicationID: mb.appID, Archived: true}
+	mb.db.CreateMessage(&message)
+	return message
+}
+
+// ArchivedMessage creates an archived message and returns itself.
+func (mb *MessageBuilder) ArchivedMessage(id uint) *MessageBuilder {
+	mb.NewArchivedMessage(id)
+	return mb
+}
+
+// AssertMessageArchived asserts that the message has the given archived state.
+func (d *Database) AssertMessageArchived(id uint, expected bool) {
+	msg, err := d.GetMessageByID(id)
+	assert.NoError(d.t, err)
+	if assert.NotNil(d.t, msg, "message %d must exist", id) {
+		assert.Equal(d.t, expected, msg.Archived, "message %d archived state", id)
+	}
+}
+
 // AssertAppNotExist asserts that the app does not exist.
 func (d *Database) AssertAppNotExist(id uint) {
 	if app, err := d.GetApplicationByID(id); assert.NoError(d.t, err) {

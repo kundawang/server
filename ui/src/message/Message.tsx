@@ -4,6 +4,8 @@ import {makeStyles} from 'tss-react/mui';
 import Typography from '@mui/material/Typography';
 import {ExpandLess, ExpandMore} from '@mui/icons-material';
 import Delete from '@mui/icons-material/Delete';
+import Archive from '@mui/icons-material/Archive';
+import Unarchive from '@mui/icons-material/Unarchive';
 import React from 'react';
 import TimeAgo from 'react-timeago';
 import Container from '../common/Container';
@@ -99,6 +101,8 @@ interface IProps {
     priority: number;
     appName: string;
     fDelete: VoidFunction;
+    fArchive: VoidFunction;
+    archived: boolean;
     extras?: IMessageExtras;
     expanded: boolean;
     onExpand: (expand: boolean) => void;
@@ -116,6 +120,8 @@ const priorityColor = (priority: number) => {
 
 const Message = ({
     fDelete,
+    fArchive,
+    archived,
     title,
     date,
     image,
@@ -175,6 +181,8 @@ const Message = ({
                 {smallHeader ? (
                     <HeaderSmall
                         fDelete={fDelete}
+                        fArchive={fArchive}
+                        archived={archived}
                         title={title}
                         appName={appName}
                         image={image}
@@ -183,6 +191,8 @@ const Message = ({
                 ) : (
                     <HeaderWide
                         fDelete={fDelete}
+                        fArchive={fArchive}
+                        archived={archived}
                         title={title}
                         appName={appName}
                         image={image}
@@ -222,8 +232,10 @@ const HeaderWide = ({
     image,
     date,
     fDelete,
+    fArchive,
+    archived,
     title,
-}: Pick<IProps, 'appName' | 'image' | 'fDelete' | 'date' | 'title'>) => {
+}: Pick<IProps, 'appName' | 'image' | 'fDelete' | 'fArchive' | 'archived' | 'date' | 'title'>) => {
     const {classes} = useStyles();
 
     return (
@@ -250,6 +262,7 @@ const HeaderWide = ({
             <Typography variant="body1" className={classes.date}>
                 <TimeAgo date={date} formatter={TimeAgoFormatter.narrow} />
             </Typography>
+            <ArchiveButton archived={archived} fArchive={fArchive} />
             <IconButton
                 onClick={fDelete}
                 style={{padding: 14}}
@@ -265,8 +278,10 @@ const HeaderSmall = ({
     image,
     date,
     fDelete,
+    fArchive,
+    archived,
     title,
-}: Pick<IProps, 'appName' | 'image' | 'fDelete' | 'date' | 'title'>) => {
+}: Pick<IProps, 'appName' | 'image' | 'fDelete' | 'fArchive' | 'archived' | 'date' | 'title'>) => {
     const {classes} = useStyles();
 
     return (
@@ -283,13 +298,16 @@ const HeaderSmall = ({
                 </Typography>
             </div>
             <div style={{display: 'flex', alignItems: 'end', flexDirection: 'column'}}>
-                <IconButton
-                    onClick={fDelete}
-                    style={{padding: 14}}
-                    className={`${classes.trash} delete`}
-                    size="large">
-                    <Delete />
-                </IconButton>
+                <div style={{display: 'flex'}}>
+                    <ArchiveButton archived={archived} fArchive={fArchive} />
+                    <IconButton
+                        onClick={fDelete}
+                        style={{padding: 14}}
+                        className={`${classes.trash} delete`}
+                        size="large">
+                        <Delete />
+                    </IconButton>
+                </div>
                 <div style={{width: 30, height: 30}}>
                     {image !== null ? (
                         <img
@@ -303,5 +321,16 @@ const HeaderSmall = ({
         </div>
     );
 };
+
+const ArchiveButton = ({archived, fArchive}: Pick<IProps, 'archived' | 'fArchive'>) => (
+    <IconButton
+        onClick={fArchive}
+        style={{padding: 14}}
+        className={archived ? 'unarchive' : 'archive'}
+        title={archived ? 'Restore to inbox' : 'Archive'}
+        size="large">
+        {archived ? <Unarchive /> : <Archive />}
+    </IconButton>
+);
 
 export default Message;

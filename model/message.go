@@ -13,6 +13,10 @@ type Message struct {
 	Priority      int
 	Extras        []byte
 	Date          time.Time
+	// Archived indicates that the user wants to keep the message even when
+	// deleting messages in bulk. Archived messages are hidden from the default
+	// message list and shown in the separate archive list instead.
+	Archived bool `gorm:"not null;default:0;index"`
 }
 
 // MessageExternal Model
@@ -63,6 +67,14 @@ type MessageExternal struct {
 	// required: true
 	// example: 2018-02-27T19:36:10.5045044+01:00
 	Date time.Time `json:"date"`
+	// Whether the message is archived. Archived messages are hidden from the
+	// default message list and only returned by the archive endpoints. They are
+	// not removed by bulk deletes.
+	//
+	// read only: true
+	// required: true
+	// example: false
+	Archived bool `json:"archived"`
 }
 
 // CreateMessage Model

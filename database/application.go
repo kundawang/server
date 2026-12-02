@@ -54,9 +54,10 @@ func (d *GormDatabase) CreateApplication(application *model.Application) error {
 	}, &sql.TxOptions{Isolation: sql.LevelSerializable})
 }
 
-// DeleteApplicationByID deletes an application by its id.
+// DeleteApplicationByID deletes an application by its id. All of its messages,
+// including archived ones, are removed as the application ceases to exist.
 func (d *GormDatabase) DeleteApplicationByID(id uint) error {
-	d.DeleteMessagesByApplication(id)
+	d.DeleteAllMessagesByApplication(id)
 	return d.DB.Where("id = ?", id).Delete(&model.Application{}).Error
 }
 

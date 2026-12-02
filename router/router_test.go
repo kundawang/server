@@ -43,7 +43,7 @@ func (s *IntegrationSuite) BeforeTest(string, string) {
 		s.db.GormDatabase,
 		&model.VersionInfo{Version: "1.0.0", BuildDate: "2018-02-20-17:30:47", Commit: "asdasds"},
 		&config.Configuration{
-			Server:           config.Server{MaxBodyBytes: 1024},
+			Server:           config.Server{MaxBodyBytes: 1024, Stream: config.Stream{PingPeriodSeconds: 45}},
 			PassStrength:     5,
 			LocalAuthEnabled: true,
 			OIDC:             config.OIDC{IDPName: "Company XYZ SSO"},

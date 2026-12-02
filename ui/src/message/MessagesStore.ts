@@ -16,12 +16,19 @@ import {closeSnackbar, SnackbarKey} from 'notistack';
 
 const AllMessages = -1;
 
+// The archive is a single virtual application id used as the store key for the
+// archived "All Messages" view.
+const ArchiveMessages = -2;
+
+type ViewKey = number;
+
 interface MessagesState {
     messages: IObservableArray<IMessage>;
     hasMore: boolean;
     nextSince: number;
     loaded: boolean;
     loading: boolean;
+    archived: boolean;
 }
 
 interface PendingDelete {
@@ -40,27 +47,32 @@ export class MessagesStore {
         reaction(() => appStore.getItems(), this.createEmptyStatesForApps);
     }
 
-    private stateOf = (appId: number, create = true) => {
-        if (!this.state[appId] && create) {
-            this.state[appId] = this.emptyState();
+    private keyOf = (appId: ViewKey, archived: boolean) => `${appId}:${archived}`;
+
+    private stateOf = (appId: ViewKey, archived: boolean, create = true) => {
+        const key = this.keyOf(appId, archived);
+        if (!this.state[key] && create) {
+            this.state[key] = this.emptyState(archived);
         }
-        return this.state[appId] || this.emptyState();
+        return this.state[key] || this.emptyState(archived);
     };
 
-    public loaded = (appId: number) => this.stateOf(appId, /*create*/ false).loaded;
+    public loaded = (appId: ViewKey, archived: boolean) =>
+        this.stateOf(appId, archived, /*create*/ false).loaded;
 
-    public canLoadMore = (appId: number) => this.stateOf(appId, /*create*/ false).hasMore;
+    public canLoadMore = (appId: ViewKey, archived: boolean) =>
+        this.stateOf(appId, archived, /*create*/ false).hasMore;
 
     @action
-    public loadMore = async (appId: number) => {
-        const state = this.stateOf(appId);
+    public loadMore = async (appId: ViewKey, archived: boolean) => {
+        const state = this.stateOf(appId, archived);
         if (!state.hasMore || state.loading) {
             return Promise.resolve();
         }
         state.loading = true;
 
         try {
-            const pagedResult = await this.fetchMessages(appId, state.nextSince).then(
+            const pagedResult = await this.fetchMessages(appId, archived, state.nextSince).then(
                 (resp) => resp.data
             );
             runInAction(() => {
@@ -81,23 +93,82 @@ export class MessagesStore {
 
     @action
     public publishSingleMessage = (message: IMessage) => {
-        this.stateOf(AllMessages).messages.unshift(message);
-        this.stateOf(message.appid).messages.unshift(message);
+        // new messages always arrive in the inbox
+        this.stateOf(AllMessages, false).messages.unshift(message);
+        this.stateOf(message.appid, false).messages.unshift(message);
+    };
+
+    // Handles a message arriving over the websocket. New messages land in the
+    // inbox, archived-state changes move the existing message between views.
+    @action
+    public publishRealtimeMessage = (message: IMessage) => {
+        if (this.hasMessage(message.id)) {
+            this.publishArchivedChange(message);
+        } else if (!message.archived) {
+            this.publishSingleMessage(message);
+        } else {
+            // an archived message unknown to the local caches only belongs in
+            // the archive views
+            this.stateOf(AllMessages, true).messages.unshift(message);
+            this.stateOf(message.appid, true).messages.unshift(message);
+        }
+    };
+
+    public hasMessage = (id: number): boolean => {
+        return Object.values(this.state).some((view) =>
+            view.messages.some((message) => message.id === id)
+        );
+    };
+
+    // Whether a message is already present in any local view. Used to tell a
+    // newly created message apart from an archived-state change arriving over
+    // the same websocket channel.
+    public knownMessage = (id: number): boolean => this.hasMessage(id);
+
+    // Applies an archived-state change received over the websocket or produced
+    // by a local action, moving the message between the inbox and archive views.
+    @action
+    public publishArchivedChange = (message: IMessage) => {
+        const fromArchived = !message.archived;
+        const toArchived = message.archived;
+
+        this.moveMessage(AllMessages, fromArchived, toArchived, message);
+        this.moveMessage(message.appid, fromArchived, toArchived, message);
     };
 
     @action
-    public removeByApp = async (appId: number) => {
-        if (appId === AllMessages) {
-            await axios.delete(config.get('url') + 'message');
-            this.snack('Deleted all messages');
-            this.clearAll();
-        } else {
-            await axios.delete(config.get('url') + 'application/' + appId + '/message');
-            this.snack(`Deleted all messages from ${this.appStore.getByID(appId).name}`);
-            this.clear(AllMessages);
-            this.clear(appId);
+    private moveMessage = (
+        appId: ViewKey,
+        fromArchived: boolean,
+        toArchived: boolean,
+        message: IMessage
+    ) => {
+        const from = this.stateOf(appId, fromArchived, /*create*/ false);
+        this.removeFromList(from.messages, message);
+
+        const to = this.stateOf(appId, toArchived, /*create*/ false);
+        if (!to.messages.some((existing) => existing.id === message.id)) {
+            to.messages.unshift(message);
         }
-        await this.loadMore(appId);
+    };
+
+    @action
+    public removeByApp = async (appId: ViewKey, archived: boolean) => {
+        const archivedQuery = archived ? '?archived=true' : '';
+        if (appId === AllMessages || appId === ArchiveMessages) {
+            // a bulk delete only touches messages of the current view: inbox
+            // deletes preserve archived messages and vice versa
+            await axios.delete(config.get('url') + 'message' + archivedQuery);
+            this.snack(archived ? 'Deleted all archived messages' : 'Deleted all messages');
+        } else {
+            await axios.delete(
+                config.get('url') + 'application/' + appId + '/message' + archivedQuery
+            );
+            this.snack(`Deleted all messages from ${this.appStore.getByID(appId).name}`);
+        }
+        // reset every cached view so stale messages from other views cannot leak back
+        this.clearAll();
+        await this.loadMore(appId, archived);
     };
 
     @action
@@ -130,9 +201,21 @@ export class MessagesStore {
             adapter: 'fetch',
             fetchOptions: {keepalive: true},
         });
-        this.removeFromList(this.stateOf(AllMessages).messages, message);
-        this.removeFromList(this.stateOf(message.appid).messages, message);
+        this.removeFromView(this.stateOf(AllMessages, false).messages, message);
+        this.removeFromView(this.stateOf(AllMessages, true).messages, message);
+        this.removeFromView(this.stateOf(message.appid, false).messages, message);
+        this.removeFromView(this.stateOf(message.appid, true).messages, message);
         this.cancelPendingDelete(message);
+    };
+
+    @action
+    public setArchived = async (message: IMessage, archived: boolean) => {
+        const actionName = archived ? 'archive' : 'unarchive';
+        await axios.post(config.get('url') + 'message/' + message.id + '/' + actionName);
+        const updated: IMessage = {...message, archived};
+        this.publishArchivedChange(updated);
+        this.snack(archived ? 'Message archived' : 'Message restored');
+        return updated;
     };
 
     public sendMessage = async (
@@ -160,9 +243,9 @@ export class MessagesStore {
     };
 
     @action
-    public refreshByApp = async (appId: number) => {
+    public refreshByApp = async (appId: ViewKey, archived: boolean) => {
         this.clearAll();
-        this.loadMore(appId);
+        this.loadMore(appId, archived);
     };
 
     @action
@@ -178,38 +261,50 @@ export class MessagesStore {
     }
 
     @action
-    private clear = (appId: number) => (this.state[appId] = this.emptyState());
+    private removeFromView(messages: IMessage[] | undefined, messageToDelete: IMessage) {
+        if (messages) {
+            this.removeFromList(messages, messageToDelete);
+        }
+    }
 
     private fetchMessages = (
-        appId: number,
+        appId: ViewKey,
+        archived: boolean,
         since: number
     ): Promise<AxiosResponse<IPagedMessages>> => {
-        if (appId === AllMessages) {
-            return axios.get(config.get('url') + 'message?since=' + since);
+        const archivedQuery = archived ? '&archived=true' : '';
+        if (appId === AllMessages || appId === ArchiveMessages) {
+            return axios.get(config.get('url') + 'message?since=' + since + archivedQuery);
         } else {
             return axios.get(
-                config.get('url') + 'application/' + appId + '/message?since=' + since
+                config.get('url') +
+                    'application/' +
+                    appId +
+                    '/message?since=' +
+                    since +
+                    archivedQuery
             );
         }
     };
 
-    private getUnCached = (appId: number): Array<IMessage> => {
+    private getUnCached = (appId: ViewKey, archived: boolean): Array<IMessage> => {
         const appToImage: Partial<Record<string, string>> = this.appStore
             .getItems()
             .reduce((all, app) => ({...all, [app.id]: app.image}), {});
 
-        return this.stateOf(appId, false)
+        return this.stateOf(appId, archived, false)
             .messages.filter((message) => !this.pendingDeletes.has(message.id))
             .map((message: IMessage): IMessage => ({...message, image: appToImage[message.appid]}));
     };
 
-    private cache = new Map<number, IComputedValue<Array<IMessage>>>();
+    private cache = new Map<string, IComputedValue<Array<IMessage>>>();
 
-    public get = (appId: number): Array<IMessage> => {
-        let cached = this.cache.get(appId);
+    public get = (appId: ViewKey, archived: boolean): Array<IMessage> => {
+        const key = this.keyOf(appId, archived);
+        let cached = this.cache.get(key);
         if (!cached) {
-            cached = computed(() => this.getUnCached(appId));
-            this.cache.set(appId, cached);
+            cached = computed(() => this.getUnCached(appId, archived));
+            this.cache.set(key, cached);
         }
         return cached.get();
     };
@@ -217,15 +312,21 @@ export class MessagesStore {
     private clearCache = () => this.cache.clear();
 
     private createEmptyStatesForApps = (apps: IApplication[]) => {
-        apps.map((app) => app.id).forEach((id) => this.stateOf(id, /*create*/ true));
+        apps.map((app) => app.id).forEach((id) => {
+            this.stateOf(id, /*archived*/ false, /*create*/ true);
+            this.stateOf(id, /*archived*/ true, /*create*/ true);
+        });
+        this.stateOf(AllMessages, false, true);
+        this.stateOf(AllMessages, true, true);
         this.clearCache();
     };
 
-    private emptyState = (): MessagesState => ({
+    private emptyState = (archived: boolean): MessagesState => ({
         messages: observable.array(),
         hasMore: true,
         nextSince: 0,
         loaded: false,
         loading: false,
+        archived,
     });
 }

@@ -16,19 +16,21 @@ import (
 
 // The MessageDatabase interface for encapsulating database access.
 type MessageDatabase interface {
-	GetMessagesByApplicationSince(appID uint, limit int, since uint) ([]*model.Message, error)
+	GetMessagesByApplicationSince(appID uint, limit int, since uint, archived bool) ([]*model.Message, error)
 	GetApplicationByID(id uint) (*model.Application, error)
-	GetMessagesByUserSince(userID uint, limit int, since uint) ([]*model.Message, error)
+	GetMessagesByUserSince(userID uint, limit int, since uint, archived bool) ([]*model.Message, error)
 	DeleteMessageByID(id uint) error
 	GetMessageByID(id uint) (*model.Message, error)
-	DeleteMessagesByUser(userID uint) error
-	DeleteMessagesByApplication(applicationID uint) error
+	DeleteMessagesByUserState(userID uint, archived bool) error
+	DeleteMessagesByApplicationState(applicationID uint, archived bool) error
 	CreateMessage(message *model.Message) error
+	SetMessageArchived(id uint, archived bool) error
 }
 
 var timeNow = time.Now
 
-// Notifier notifies when a new message was created.
+// Notifier notifies when a new message was created or a message changed its
+// archived state.
 type Notifier interface {
 	Notify(userID uint, message *model.MessageExternal)
 }
@@ -40,14 +42,19 @@ type MessageAPI struct {
 }
 
 type pagingParams struct {
-	Limit int  `form:"limit" binding:"min=1,max=200"`
-	Since uint `form:"since" binding:"min=0"`
+	Limit    int  `form:"limit" binding:"min=1,max=200"`
+	Since    uint `form:"since" binding:"min=0"`
+	Archived bool `form:"archived"`
 }
 
 // GetMessages returns all messages from a user.
 // swagger:operation GET /message message getMessages
 //
 // Return all messages.
+//
+// By default only non-archived (inbox) messages are returned. Pass
+// `archived=true` to list the user's archived messages instead. Archived
+// messages are never mixed into the default inbox response.
 //
 //	---
 //	produces: [application/json]
@@ -68,6 +75,12 @@ type pagingParams struct {
 //	  required: false
 //	  type: integer
 //	  format: int64
+//	- name: archived
+//	  in: query
+//	  description: when true, return archived messages instead of the default inbox messages
+//	  required: false
+//	  default: false
+//	  type: boolean
 //	responses:
 //	  200:
 //	    description: Ok
@@ -89,7 +102,7 @@ func (a *MessageAPI) GetMessages(ctx *gin.Context) {
 	userID := auth.GetUserID(ctx)
 	withPaging(ctx, func(params *pagingParams) {
 		// the +1 is used to check if there are more messages and will be removed on buildWithPaging
-		messages, err := a.DB.GetMessagesByUserSince(userID, params.Limit+1, params.Since)
+		messages, err := a.DB.GetMessagesByUserSince(userID, params.Limit+1, params.Since, params.Archived)
 		if success := successOrAbort(ctx, 500, err); !success {
 			return
 		}
@@ -107,6 +120,9 @@ func buildWithPaging(ctx *gin.Context, paging *pagingParams, messages []*model.M
 		query := url.Values{}
 		query.Add("limit", strconv.Itoa(paging.Limit))
 		query.Add("since", strconv.FormatUint(uint64(since), 10))
+		if paging.Archived {
+			query.Add("archived", "true")
+		}
 		next = ctx.Request.URL.Path + "?" + query.Encode()
 	}
 	return &model.PagedMessages{
@@ -126,6 +142,9 @@ func withPaging(ctx *gin.Context, f func(pagingParams *pagingParams)) {
 // swagger:operation GET /application/{id}/message message getAppMessages
 //
 // Return all messages from a specific application.
+//
+// By default only non-archived (inbox) messages are returned. Pass
+// `archived=true` to list the application's archived messages instead.
 //
 //	---
 //	produces: [application/json]
@@ -152,6 +171,12 @@ func withPaging(ctx *gin.Context, f func(pagingParams *pagingParams)) {
 //	  required: false
 //	  type: integer
 //	  format: int64
+//	- name: archived
+//	  in: query
+//	  description: when true, return archived messages instead of the default inbox messages
+//	  required: false
+//	  default: false
+//	  type: boolean
 //	responses:
 //	  200:
 //	    description: Ok
@@ -182,7 +207,7 @@ func (a *MessageAPI) GetMessagesWithApplication(ctx *gin.Context) {
 			}
 			if app != nil && app.UserID == auth.GetUserID(ctx) {
 				// the +1 is used to check if there are more messages and will be removed on buildWithPaging
-				messages, err := a.DB.GetMessagesByApplicationSince(id, params.Limit+1, params.Since)
+				messages, err := a.DB.GetMessagesByApplicationSince(id, params.Limit+1, params.Since, params.Archived)
 				if success := successOrAbort(ctx, 500, err); !success {
 					return
 				}
@@ -197,14 +222,26 @@ func (a *MessageAPI) GetMessagesWithApplication(ctx *gin.Context) {
 // DeleteMessages delete all messages from a user.
 // swagger:operation DELETE /message message deleteMessages
 //
-// Delete all messages.
+// Delete all non-archived messages. Archived messages are preserved. Pass
+// `archived=true` to delete the archived messages instead.
 //
 //	---
 //	produces: [application/json]
 //	security: [clientTokenAuthorizationHeader: [], clientTokenHeader: [], clientTokenQuery: [], basicAuth: []]
+//	parameters:
+//	- name: archived
+//	  in: query
+//	  description: when true, delete archived messages instead of the default inbox messages
+//	  required: false
+//	  default: false
+//	  type: boolean
 //	responses:
 //	  200:
 //	    description: Ok
+//	  400:
+//	    description: Bad Request
+//	    schema:
+//	        $ref: "#/definitions/Error"
 //	  401:
 //	    description: Unauthorized
 //	    schema:
@@ -215,13 +252,17 @@ func (a *MessageAPI) GetMessagesWithApplication(ctx *gin.Context) {
 //	        $ref: "#/definitions/Error"
 func (a *MessageAPI) DeleteMessages(ctx *gin.Context) {
 	userID := auth.GetUserID(ctx)
-	successOrAbort(ctx, 500, a.DB.DeleteMessagesByUser(userID))
+	withPaging(ctx, func(params *pagingParams) {
+		successOrAbort(ctx, 500, a.DB.DeleteMessagesByUserState(userID, params.Archived))
+	})
 }
 
 // DeleteMessageWithApplication deletes all messages from a specific application.
 // swagger:operation DELETE /application/{id}/message message deleteAppMessages
 //
-// Delete all messages from a specific application.
+// Delete all non-archived messages from a specific application. Archived
+// messages of the application are preserved. Pass `archived=true` to delete the
+// archived messages instead.
 //
 //	---
 //	produces: [application/json]
@@ -233,6 +274,12 @@ func (a *MessageAPI) DeleteMessages(ctx *gin.Context) {
 //	  required: true
 //	  type: integer
 //	  format: int64
+//	- name: archived
+//	  in: query
+//	  description: when true, delete archived messages instead of the default inbox messages
+//	  required: false
+//	  default: false
+//	  type: boolean
 //	responses:
 //	  200:
 //	    description: Ok
@@ -259,7 +306,9 @@ func (a *MessageAPI) DeleteMessageWithApplication(ctx *gin.Context) {
 			return
 		}
 		if application != nil && application.UserID == auth.GetUserID(ctx) {
-			successOrAbort(ctx, 500, a.DB.DeleteMessagesByApplication(id))
+			withPaging(ctx, func(params *pagingParams) {
+				successOrAbort(ctx, 500, a.DB.DeleteMessagesByApplicationState(id, params.Archived))
+			})
 		} else {
 			ctx.AbortWithError(404, errors.New("application does not exists"))
 		}
@@ -319,6 +368,126 @@ func (a *MessageAPI) DeleteMessage(ctx *gin.Context) {
 		} else {
 			ctx.AbortWithError(404, errors.New("message does not exist"))
 		}
+	})
+}
+
+// ArchiveMessage archives a message with an id.
+// swagger:operation POST /message/{id}/archive message archiveMessage
+//
+// Archive a message. Archived messages are hidden from the default message
+// list and are not removed by bulk deletes. The operation is idempotent,
+// archiving an already archived message still returns 200. Only a client token
+// or basic auth of the owning user may archive a message; an application token
+// is not accepted.
+//
+//	---
+//	produces: [application/json]
+//	security: [clientTokenAuthorizationHeader: [], clientTokenHeader: [], clientTokenQuery: [], basicAuth: []]
+//	parameters:
+//	- name: id
+//	  in: path
+//	  description: the message id
+//	  required: true
+//	  type: integer
+//	  format: int64
+//	responses:
+//	  200:
+//	    description: Ok
+//	    schema:
+//	      $ref: "#/definitions/Message"
+//	  400:
+//	    description: Bad Request
+//	    schema:
+//	        $ref: "#/definitions/Error"
+//	  401:
+//	    description: Unauthorized
+//	    schema:
+//	        $ref: "#/definitions/Error"
+//	  403:
+//	    description: Forbidden
+//	    schema:
+//	        $ref: "#/definitions/Error"
+//	  404:
+//	    description: Not Found
+//	    schema:
+//	        $ref: "#/definitions/Error"
+func (a *MessageAPI) ArchiveMessage(ctx *gin.Context) {
+	a.setArchived(ctx, true)
+}
+
+// UnarchiveMessage restores an archived message with an id back to the inbox.
+// swagger:operation POST /message/{id}/unarchive message unarchiveMessage
+//
+// Restore an archived message back to the inbox. The operation is idempotent,
+// restoring a non-archived message still returns 200. Only a client token or
+// basic auth of the owning user may restore a message; an application token is
+// not accepted.
+//
+//	---
+//	produces: [application/json]
+//	security: [clientTokenAuthorizationHeader: [], clientTokenHeader: [], clientTokenQuery: [], basicAuth: []]
+//	parameters:
+//	- name: id
+//	  in: path
+//	  description: the message id
+//	  required: true
+//	  type: integer
+//	  format: int64
+//	responses:
+//	  200:
+//	    description: Ok
+//	    schema:
+//	      $ref: "#/definitions/Message"
+//	  400:
+//	    description: Bad Request
+//	    schema:
+//	        $ref: "#/definitions/Error"
+//	  401:
+//	    description: Unauthorized
+//	    schema:
+//	        $ref: "#/definitions/Error"
+//	  403:
+//	    description: Forbidden
+//	    schema:
+//	        $ref: "#/definitions/Error"
+//	  404:
+//	    description: Not Found
+//	    schema:
+//	        $ref: "#/definitions/Error"
+func (a *MessageAPI) UnarchiveMessage(ctx *gin.Context) {
+	a.setArchived(ctx, false)
+}
+
+// setArchived updates the archived state of a message after verifying that the
+// authenticated user owns it. A message owned by another user (or by an
+// application the user does not own) is reported as 404, so archive state can
+// neither be read nor changed across users.
+func (a *MessageAPI) setArchived(ctx *gin.Context, archived bool) {
+	withID(ctx, "id", func(id uint) {
+		msg, err := a.DB.GetMessageByID(id)
+		if success := successOrAbort(ctx, 500, err); !success {
+			return
+		}
+		if msg == nil {
+			ctx.AbortWithError(404, errors.New("message does not exist"))
+			return
+		}
+		app, err := a.DB.GetApplicationByID(msg.ApplicationID)
+		if success := successOrAbort(ctx, 500, err); !success {
+			return
+		}
+		if app == nil || app.UserID != auth.GetUserID(ctx) {
+			ctx.AbortWithError(404, errors.New("message does not exist"))
+			return
+		}
+		if err := a.DB.SetMessageArchived(id, archived); err != nil {
+			successOrAbort(ctx, 500, err)
+			return
+		}
+		msg.Archived = archived
+		external := toExternalMessage(msg)
+		a.Notifier.Notify(auth.GetUserID(ctx), external)
+		ctx.JSON(200, external)
 	})
 }
 
@@ -434,6 +603,7 @@ func toExternalMessage(msg *model.Message) *model.MessageExternal {
 		Title:         msg.Title,
 		Priority:      &msg.Priority,
 		Date:          msg.Date,
+		Archived:      msg.Archived,
 	}
 	if len(msg.Extras) != 0 {
 		res.Extras = make(map[string]any)
