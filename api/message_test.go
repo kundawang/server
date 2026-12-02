@@ -23,11 +23,12 @@ func TestMessageSuite(t *testing.T) {
 
 type MessageSuite struct {
 	suite.Suite
-	db              *testdb.Database
-	a               *MessageAPI
-	ctx             *gin.Context
-	recorder        *httptest.ResponseRecorder
-	notifiedMessage *model.MessageExternal
+	db                *testdb.Database
+	a                 *MessageAPI
+	ctx               *gin.Context
+	recorder          *httptest.ResponseRecorder
+	notifiedMessage   *model.MessageExternal
+	notifiedClientIDs []uint
 }
 
 func (s *MessageSuite) BeforeTest(suiteName, testName string) {
@@ -37,6 +38,7 @@ func (s *MessageSuite) BeforeTest(suiteName, testName string) {
 	s.ctx.Request = httptest.NewRequest("GET", "/irrelevant", nil)
 	s.db = testdb.NewDB(s.T())
 	s.notifiedMessage = nil
+	s.notifiedClientIDs = nil
 	s.a = &MessageAPI{DB: s.db, Notifier: s}
 }
 
@@ -44,7 +46,8 @@ func (s *MessageSuite) AfterTest(string, string) {
 	s.db.Close()
 }
 
-func (s *MessageSuite) Notify(userID uint, msg *model.MessageExternal) {
+func (s *MessageSuite) Notify(userID uint, clientIDs []uint, msg *model.MessageExternal) {
+	s.notifiedClientIDs = clientIDs
 	s.notifiedMessage = msg
 }
 

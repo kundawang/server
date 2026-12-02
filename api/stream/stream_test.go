@@ -63,7 +63,7 @@ func TestWriteMessageFails(t *testing.T) {
 	clients := clients(api, 1)
 	assert.NotEmpty(t, clients)
 
-	api.Notify(1, &model.MessageExternal{Message: "HI"})
+	api.Notify(1, nil, &model.MessageExternal{Message: "HI"})
 	user.expectNoMessage()
 }
 
@@ -96,7 +96,7 @@ func TestWritePingFails(t *testing.T) {
 
 	time.Sleep(api.pingPeriod + (50 * time.Millisecond)) // waiting for ping
 
-	api.Notify(1, &model.MessageExternal{Message: "HI"})
+	api.Notify(1, nil, &model.MessageExternal{Message: "HI"})
 	user.expectNoMessage()
 }
 
@@ -115,7 +115,7 @@ func TestNotifyDoesNotPanicWhenClientIsClosed(t *testing.T) {
 	waitForConnectedClients(api, 1)
 
 	clients(api, 1)[0].Close()
-	api.Notify(1, &model.MessageExternal{Message: "after close"})
+	api.Notify(1, nil, &model.MessageExternal{Message: "after close"})
 }
 
 func TestPing(t *testing.T) {
@@ -150,7 +150,7 @@ func TestPing(t *testing.T) {
 	}
 
 	expectNoMessage(user)
-	api.Notify(1, &model.MessageExternal{Message: "HI"})
+	api.Notify(1, nil, &model.MessageExternal{Message: "HI"})
 	user.expectMessage(&model.MessageExternal{Message: "HI"})
 }
 
@@ -190,7 +190,7 @@ func TestMessageDirectlyAfterConnect(t *testing.T) {
 
 	waitForConnectedClients(api, 1)
 
-	api.Notify(1, &model.MessageExternal{Message: "msg"})
+	api.Notify(1, nil, &model.MessageExternal{Message: "msg"})
 	user.expectMessage(&model.MessageExternal{Message: "msg"})
 }
 
@@ -208,12 +208,12 @@ func TestDeleteClientShouldCloseConnection(t *testing.T) {
 
 	waitForConnectedClients(api, 1)
 
-	api.Notify(1, &model.MessageExternal{Message: "msg"})
+	api.Notify(1, nil, &model.MessageExternal{Message: "msg"})
 	user.expectMessage(&model.MessageExternal{Message: "msg"})
 
 	api.NotifyDeletedClient(1, "customtoken")
 
-	api.Notify(1, &model.MessageExternal{Message: "msg"})
+	api.Notify(1, nil, &model.MessageExternal{Message: "msg"})
 	user.expectNoMessage()
 }
 
@@ -254,25 +254,25 @@ func TestDeleteMultipleClients(t *testing.T) {
 
 	waitForConnectedClients(api, len(userOne)+len(userTwo)+len(userThree))
 
-	api.Notify(1, &model.MessageExternal{ID: 4, Message: "there"})
+	api.Notify(1, nil, &model.MessageExternal{ID: 4, Message: "there"})
 	expectMessage(&model.MessageExternal{ID: 4, Message: "there"}, userOne...)
 	expectNoMessage(userTwo...)
 	expectNoMessage(userThree...)
 
 	api.NotifyDeletedClient(1, "1-2")
 
-	api.Notify(1, &model.MessageExternal{ID: 2, Message: "there"})
+	api.Notify(1, nil, &model.MessageExternal{ID: 2, Message: "there"})
 	expectMessage(&model.MessageExternal{ID: 2, Message: "there"}, userOneIPhone, userOneOther)
 	expectNoMessage(userOneBrowser, userOneAndroid)
 	expectNoMessage(userThree...)
 	expectNoMessage(userTwo...)
 
-	api.Notify(2, &model.MessageExternal{ID: 2, Message: "there"})
+	api.Notify(2, nil, &model.MessageExternal{ID: 2, Message: "there"})
 	expectNoMessage(userOne...)
 	expectMessage(&model.MessageExternal{ID: 2, Message: "there"}, userTwo...)
 	expectNoMessage(userThree...)
 
-	api.Notify(3, &model.MessageExternal{ID: 5, Message: "there"})
+	api.Notify(3, nil, &model.MessageExternal{ID: 5, Message: "there"})
 	expectNoMessage(userOne...)
 	expectNoMessage(userTwo...)
 	expectMessage(&model.MessageExternal{ID: 5, Message: "there"}, userThree...)
@@ -317,24 +317,24 @@ func TestDeleteUser(t *testing.T) {
 
 	waitForConnectedClients(api, len(userOne)+len(userTwo)+len(userThree))
 
-	api.Notify(1, &model.MessageExternal{ID: 4, Message: "there"})
+	api.Notify(1, nil, &model.MessageExternal{ID: 4, Message: "there"})
 	expectMessage(&model.MessageExternal{ID: 4, Message: "there"}, userOne...)
 	expectNoMessage(userTwo...)
 	expectNoMessage(userThree...)
 
 	api.NotifyDeletedUser(1)
 
-	api.Notify(1, &model.MessageExternal{ID: 2, Message: "there"})
+	api.Notify(1, nil, &model.MessageExternal{ID: 2, Message: "there"})
 	expectNoMessage(userOne...)
 	expectNoMessage(userThree...)
 	expectNoMessage(userTwo...)
 
-	api.Notify(2, &model.MessageExternal{ID: 2, Message: "there"})
+	api.Notify(2, nil, &model.MessageExternal{ID: 2, Message: "there"})
 	expectNoMessage(userOne...)
 	expectMessage(&model.MessageExternal{ID: 2, Message: "there"}, userTwo...)
 	expectNoMessage(userThree...)
 
-	api.Notify(3, &model.MessageExternal{ID: 5, Message: "there"})
+	api.Notify(3, nil, &model.MessageExternal{ID: 5, Message: "there"})
 	expectNoMessage(userOne...)
 	expectNoMessage(userTwo...)
 	expectMessage(&model.MessageExternal{ID: 5, Message: "there"}, userThree...)
@@ -418,13 +418,13 @@ func TestMultipleClients(t *testing.T) {
 	expectNoMessage(userTwo...)
 	expectNoMessage(userThree...)
 
-	api.Notify(1, &model.MessageExternal{ID: 1, Message: "hello"})
+	api.Notify(1, nil, &model.MessageExternal{ID: 1, Message: "hello"})
 	time.Sleep(500 * time.Millisecond)
 	expectMessage(&model.MessageExternal{ID: 1, Message: "hello"}, userOne...)
 	expectNoMessage(userTwo...)
 	expectNoMessage(userThree...)
 
-	api.Notify(2, &model.MessageExternal{ID: 2, Message: "there"})
+	api.Notify(2, nil, &model.MessageExternal{ID: 2, Message: "there"})
 	expectNoMessage(userOne...)
 	expectMessage(&model.MessageExternal{ID: 2, Message: "there"}, userTwo...)
 	expectNoMessage(userThree...)
@@ -435,13 +435,13 @@ func TestMultipleClients(t *testing.T) {
 	expectNoMessage(userTwo...)
 	expectNoMessage(userThree...)
 
-	api.Notify(1, &model.MessageExternal{ID: 3, Message: "how"})
+	api.Notify(1, nil, &model.MessageExternal{ID: 3, Message: "how"})
 	expectMessage(&model.MessageExternal{ID: 3, Message: "how"}, userOneAndroid, userOneBrowser)
 	expectNoMessage(userOneIPhone)
 	expectNoMessage(userTwo...)
 	expectNoMessage(userThree...)
 
-	api.Notify(2, &model.MessageExternal{ID: 4, Message: "are"})
+	api.Notify(2, nil, &model.MessageExternal{ID: 4, Message: "are"})
 
 	expectNoMessage(userOne...)
 	expectMessage(&model.MessageExternal{ID: 4, Message: "are"}, userTwo...)
@@ -449,11 +449,60 @@ func TestMultipleClients(t *testing.T) {
 
 	api.Close()
 
-	api.Notify(2, &model.MessageExternal{ID: 5, Message: "you"})
+	api.Notify(2, nil, &model.MessageExternal{ID: 5, Message: "you"})
 
 	expectNoMessage(userOne...)
 	expectNoMessage(userTwo...)
 	expectNoMessage(userThree...)
+}
+
+func TestNotifyTargetedClients(t *testing.T) {
+	mode.Set(mode.TestDev)
+
+	defer leaktest.Check(t)()
+	// two clients of user 1 (ids 1 and 2), one connection without a client (basic auth)
+	// and one client of another user
+	registrations := []func(*gin.Context){
+		func(context *gin.Context) { auth.RegisterClient(context, &model.Client{ID: 1, UserID: 1, Token: "c1"}) },
+		func(context *gin.Context) { auth.RegisterClient(context, &model.Client{ID: 2, UserID: 1, Token: "c2"}) },
+		func(context *gin.Context) { auth.RegisterUser(context, &model.User{ID: 1}) },
+		func(context *gin.Context) { auth.RegisterClient(context, &model.Client{ID: 3, UserID: 2, Token: "c3"}) },
+	}
+	i := 0
+	server, api := bootTestServer(func(context *gin.Context) {
+		registrations[i](context)
+		i++
+	})
+	defer server.Close()
+	defer api.Close()
+
+	wsURL := wsURL(server.URL)
+
+	clientOne := testClient(t, wsURL)
+	defer clientOne.conn.Close()
+	clientTwo := testClient(t, wsURL)
+	defer clientTwo.conn.Close()
+	basicAuth := testClient(t, wsURL)
+	defer basicAuth.conn.Close()
+	otherUser := testClient(t, wsURL)
+	defer otherUser.conn.Close()
+
+	waitForConnectedClients(api, 4)
+
+	// targeted at client 1: only its connection receives the message
+	api.Notify(1, []uint{1}, &model.MessageExternal{ID: 1, Message: "for one"})
+	expectMessage(&model.MessageExternal{ID: 1, Message: "for one"}, clientOne)
+	expectNoMessage(clientTwo, basicAuth, otherUser)
+
+	// targeted at both clients
+	api.Notify(1, []uint{1, 2}, &model.MessageExternal{ID: 2, Message: "for both"})
+	expectMessage(&model.MessageExternal{ID: 2, Message: "for both"}, clientOne, clientTwo)
+	expectNoMessage(basicAuth, otherUser)
+
+	// no targets: broadcast to all connections of the user
+	api.Notify(1, nil, &model.MessageExternal{ID: 3, Message: "broadcast"})
+	expectMessage(&model.MessageExternal{ID: 3, Message: "broadcast"}, clientOne, clientTwo, basicAuth)
+	expectNoMessage(otherUser)
 }
 
 func Test_sameOrigin_returnsTrue(t *testing.T) {

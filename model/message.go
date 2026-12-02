@@ -13,6 +13,21 @@ type Message struct {
 	Priority      int
 	Extras        []byte
 	Date          time.Time
+	// Targeted is true when the message was published for a specific set of
+	// clients only. The actual target set is stored as MessageClient rows.
+	// It is kept even when all target rows are gone (f.ex. after the clients
+	// were deleted) so that such a message stays invisible instead of
+	// falling back to broadcast semantics.
+	Targeted bool
+	// ClientIDs is only used while creating a message (the targeted client
+	// ids) and is not persisted on the message itself.
+	ClientIDs []uint `gorm:"-"`
+}
+
+// MessageClient associates a targeted message with a client it is visible to.
+type MessageClient struct {
+	MessageID uint `gorm:"primaryKey;autoIncrement:false"`
+	ClientID  uint `gorm:"primaryKey;autoIncrement:false"`
 }
 
 // MessageExternal Model
@@ -99,4 +114,11 @@ type CreateMessage struct {
 	//
 	// example: {"home::appliances::thermostat::change_temperature":{"temperature":23},"home::appliances::lighting::on":{"brightness":15}}
 	Extras map[string]any `form:"-" query:"-" json:"extras,omitempty"`
+	// The ids of the clients this message is targeted at. When set (non-empty), the message is only
+	// delivered to the real-time streams of these clients and only visible in their message histories.
+	// Every id must reference an existing client owned by the application owner, without duplicates.
+	// When omitted or empty, the message is broadcast to all clients of the user (default behavior).
+	//
+	// example: [1,2]
+	ClientIDs []uint `form:"clientids" query:"clientids" json:"clientids,omitempty"`
 }

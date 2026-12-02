@@ -39,7 +39,7 @@ type ManagerSuite struct {
 	tmpDir test.TmpDir
 }
 
-func (s *ManagerSuite) Notify(uid uint, message *model.MessageExternal) {
+func (s *ManagerSuite) Notify(uid uint, clientIDs []uint, message *model.MessageExternal) {
 	s.msgReceiver <- MessageWithUserID{
 		Message: *message,
 		UserID:  uid,

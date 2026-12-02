@@ -162,62 +162,62 @@ func (s *DatabaseSuite) TestGetMessagesSince() {
 		s.db.CreateMessage(&model.Message{ApplicationID: app2.ID, Message: "abc", Date: curDate.Add(time.Duration(i) * time.Second)})
 	}
 
-	actual, err := s.db.GetMessagesByUserSince(user.ID, 50, 0)
+	actual, err := s.db.GetMessagesByUserSince(user.ID, 0, 50, 0)
 	require.NoError(s.T(), err)
 	assert.Len(s.T(), actual, 50)
 	hasIDInclusiveBetween(s.T(), actual, 1000, 951, 1)
 
-	actual, err = s.db.GetMessagesByUserSince(user.ID, 50, 951)
+	actual, err = s.db.GetMessagesByUserSince(user.ID, 0, 50, 951)
 	require.NoError(s.T(), err)
 	assert.Len(s.T(), actual, 50)
 	hasIDInclusiveBetween(s.T(), actual, 950, 901, 1)
 
-	actual, err = s.db.GetMessagesByUserSince(user.ID, 100, 951)
+	actual, err = s.db.GetMessagesByUserSince(user.ID, 0, 100, 951)
 	require.NoError(s.T(), err)
 	assert.Len(s.T(), actual, 100)
 	hasIDInclusiveBetween(s.T(), actual, 950, 851, 1)
 
-	actual, err = s.db.GetMessagesByUserSince(user.ID, 100, 51)
+	actual, err = s.db.GetMessagesByUserSince(user.ID, 0, 100, 51)
 	require.NoError(s.T(), err)
 	assert.Len(s.T(), actual, 50)
 	hasIDInclusiveBetween(s.T(), actual, 50, 1, 1)
 
-	actual, err = s.db.GetMessagesByApplicationSince(app.ID, 50, 0)
+	actual, err = s.db.GetMessagesByApplicationSince(app.ID, 0, 50, 0)
 	require.NoError(s.T(), err)
 	assert.Len(s.T(), actual, 50)
 	hasIDInclusiveBetween(s.T(), actual, 999, 901, 2)
 
-	actual, err = s.db.GetMessagesByApplicationSince(app.ID, 50, 901)
+	actual, err = s.db.GetMessagesByApplicationSince(app.ID, 0, 50, 901)
 	require.NoError(s.T(), err)
 	assert.Len(s.T(), actual, 50)
 	hasIDInclusiveBetween(s.T(), actual, 899, 801, 2)
 
-	actual, err = s.db.GetMessagesByApplicationSince(app.ID, 100, 666)
+	actual, err = s.db.GetMessagesByApplicationSince(app.ID, 0, 100, 666)
 	require.NoError(s.T(), err)
 	assert.Len(s.T(), actual, 100)
 	hasIDInclusiveBetween(s.T(), actual, 665, 467, 2)
 
-	actual, err = s.db.GetMessagesByApplicationSince(app.ID, 100, 101)
+	actual, err = s.db.GetMessagesByApplicationSince(app.ID, 0, 100, 101)
 	require.NoError(s.T(), err)
 	assert.Len(s.T(), actual, 50)
 	hasIDInclusiveBetween(s.T(), actual, 99, 1, 2)
 
-	actual, err = s.db.GetMessagesByApplicationSince(app2.ID, 50, 0)
+	actual, err = s.db.GetMessagesByApplicationSince(app2.ID, 0, 50, 0)
 	require.NoError(s.T(), err)
 	assert.Len(s.T(), actual, 50)
 	hasIDInclusiveBetween(s.T(), actual, 1000, 902, 2)
 
-	actual, err = s.db.GetMessagesByApplicationSince(app2.ID, 50, 902)
+	actual, err = s.db.GetMessagesByApplicationSince(app2.ID, 0, 50, 902)
 	require.NoError(s.T(), err)
 	assert.Len(s.T(), actual, 50)
 	hasIDInclusiveBetween(s.T(), actual, 900, 802, 2)
 
-	actual, err = s.db.GetMessagesByApplicationSince(app2.ID, 100, 667)
+	actual, err = s.db.GetMessagesByApplicationSince(app2.ID, 0, 100, 667)
 	require.NoError(s.T(), err)
 	assert.Len(s.T(), actual, 100)
 	hasIDInclusiveBetween(s.T(), actual, 666, 468, 2)
 
-	actual, err = s.db.GetMessagesByApplicationSince(app2.ID, 100, 102)
+	actual, err = s.db.GetMessagesByApplicationSince(app2.ID, 0, 100, 102)
 	require.NoError(s.T(), err)
 	assert.Len(s.T(), actual, 50)
 	hasIDInclusiveBetween(s.T(), actual, 100, 2, 2)
@@ -239,4 +239,88 @@ func assertEquals(t *testing.T, left, right *model.Message) {
 	assert.Equal(t, left.Date.Unix(), right.Date.Unix())
 	left.Date = right.Date
 	assert.Equal(t, left, right)
+}
+
+func (s *DatabaseSuite) TestTargetedMessageVisibility() {
+	user := &model.User{Name: "test", Pass: []byte{1}}
+	s.db.CreateUser(user)
+	app := &model.Application{UserID: user.ID, Token: "A0000000000", Name: "app"}
+	s.db.CreateApplication(app)
+	client1 := &model.Client{UserID: user.ID, Token: "C0000000001", Name: "one"}
+	s.db.CreateClient(client1)
+	client2 := &model.Client{UserID: user.ID, Token: "C0000000002", Name: "two"}
+	s.db.CreateClient(client2)
+
+	broadcast := &model.Message{ApplicationID: app.ID, Message: "all", Date: time.Now()}
+	require.NoError(s.T(), s.db.CreateMessage(broadcast))
+	assert.False(s.T(), broadcast.Targeted)
+
+	targeted := &model.Message{ApplicationID: app.ID, Message: "one only", Date: time.Now(), ClientIDs: []uint{client1.ID}}
+	require.NoError(s.T(), s.db.CreateMessage(targeted))
+	assert.True(s.T(), targeted.Targeted)
+
+	// client 1 sees both, client 2 and no-client only see the broadcast
+	for clientID, expected := range map[uint][]uint{client1.ID: {targeted.ID, broadcast.ID}, client2.ID: {broadcast.ID}, 0: {broadcast.ID}} {
+		msgs, err := s.db.GetMessagesByUserSince(user.ID, clientID, 50, 0)
+		require.NoError(s.T(), err)
+		actual := make([]uint, 0, len(msgs))
+		for _, msg := range msgs {
+			actual = append(actual, msg.ID)
+		}
+		assert.Equal(s.T(), expected, actual, "client %d", clientID)
+
+		msgs, err = s.db.GetMessagesByApplicationSince(app.ID, clientID, 50, 0)
+		require.NoError(s.T(), err)
+		actual = make([]uint, 0, len(msgs))
+		for _, msg := range msgs {
+			actual = append(actual, msg.ID)
+		}
+		assert.Equal(s.T(), expected, actual, "client %d", clientID)
+	}
+
+	// the target row is persisted
+	var rows []model.MessageClient
+	require.NoError(s.T(), s.db.DB.Where("message_id = ?", targeted.ID).Find(&rows).Error)
+	require.Len(s.T(), rows, 1)
+	assert.Equal(s.T(), client1.ID, rows[0].ClientID)
+
+	// deleting the client removes the target row; the message stays targeted and becomes invisible
+	require.NoError(s.T(), s.db.DeleteClientByID(client1.ID))
+	for _, clientID := range []uint{client1.ID, client2.ID, 0} {
+		msgs, err := s.db.GetMessagesByUserSince(user.ID, clientID, 50, 0)
+		require.NoError(s.T(), err)
+		for _, msg := range msgs {
+			assert.NotEqual(s.T(), targeted.ID, msg.ID)
+		}
+	}
+	var count int64
+	require.NoError(s.T(), s.db.DB.Model(&model.MessageClient{}).Count(&count).Error)
+	assert.Zero(s.T(), count)
+}
+
+func (s *DatabaseSuite) TestTargetedMessageCleanupOnMessageDelete() {
+	user := &model.User{Name: "test", Pass: []byte{1}}
+	s.db.CreateUser(user)
+	app := &model.Application{UserID: user.ID, Token: "A0000000000", Name: "app"}
+	s.db.CreateApplication(app)
+	client := &model.Client{UserID: user.ID, Token: "C0000000001", Name: "one"}
+	s.db.CreateClient(client)
+
+	first := &model.Message{ApplicationID: app.ID, Message: "first", Date: time.Now(), ClientIDs: []uint{client.ID}}
+	require.NoError(s.T(), s.db.CreateMessage(first))
+	second := &model.Message{ApplicationID: app.ID, Message: "second", Date: time.Now(), ClientIDs: []uint{client.ID}}
+	require.NoError(s.T(), s.db.CreateMessage(second))
+
+	countTargets := func() int64 {
+		var count int64
+		require.NoError(s.T(), s.db.DB.Model(&model.MessageClient{}).Count(&count).Error)
+		return count
+	}
+	assert.Equal(s.T(), int64(2), countTargets())
+
+	require.NoError(s.T(), s.db.DeleteMessageByID(first.ID))
+	assert.Equal(s.T(), int64(1), countTargets())
+
+	require.NoError(s.T(), s.db.DeleteMessagesByApplication(app.ID))
+	assert.Equal(s.T(), int64(0), countTargets())
 }

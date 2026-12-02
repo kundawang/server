@@ -1595,7 +1595,7 @@
             "basicAuth": []
           }
         ],
-        "description": "__NOTE__: When authenticating with a client token or basic auth, the request body\nmust include \"appid\" referencing an application owned by the authenticated user.\nWhen authenticating with an application token, the application is derived from the\ntoken and any \"appid\" in the body is ignored.",
+        "description": "__NOTE__: When authenticating with a client token or basic auth, the request body\nmust include \"appid\" referencing an application owned by the authenticated user.\nWhen authenticating with an application token, the application is derived from the\ntoken and any \"appid\" in the body is ignored.\n\n__NOTE__: When \"clientids\" is set, the message is only delivered to the real-time\nstreams of the referenced clients and only visible in their message histories.\nEvery id must reference an existing client owned by the application owner, without\nduplicates, otherwise the whole request is rejected. When omitted, the message is\nbroadcast to all clients of the user.",
         "consumes": [
           "application/json"
         ],
@@ -2816,6 +2816,19 @@
           "format": "int64",
           "x-go-name": "ApplicationID",
           "example": 5
+        },
+        "clientids": {
+          "description": "The ids of the clients this message is targeted at. When set (non-empty), the message is only\ndelivered to the real-time streams of these clients and only visible in their message histories.\nEvery id must reference an existing client owned by the application owner, without duplicates.\nWhen omitted or empty, the message is broadcast to all clients of the user (default behavior).",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "x-go-name": "ClientIDs",
+          "example": [
+            1,
+            2
+          ]
         },
         "extras": {
           "description": "The extra data sent along the message.\n\nThe extra fields are stored in a key-value scheme. Only accepted in CreateMessage requests with application/json content-type.\n\nThe keys should be in the following format: \u0026lt;top-namespace\u0026gt;::[\u0026lt;sub-namespace\u0026gt;::]\u0026lt;action\u0026gt;\n\nThese namespaces are reserved and might be used in the official clients: gotify android ios web server client. Do not use them for other purposes.",

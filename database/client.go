@@ -52,9 +52,15 @@ func (d *GormDatabase) GetClientsByUser(userID uint) ([]*model.Client, error) {
 	return clients, err
 }
 
-// DeleteClientByID deletes a client by its id.
+// DeleteClientByID deletes a client by its id. Message targets referencing the client are removed as
+// well, so that a later client reusing the id never gains access to old targeted messages.
 func (d *GormDatabase) DeleteClientByID(id uint) error {
-	return d.DB.Where("id = ?", id).Delete(&model.Client{}).Error
+	return d.DB.Transaction(func(tx *gorm.DB) error {
+		if err := deleteClientMessageTargets(tx, []uint{id}); err != nil {
+			return err
+		}
+		return tx.Where("id = ?", id).Delete(&model.Client{}).Error
+	})
 }
 
 // UpdateClient updates a client.
@@ -100,10 +106,16 @@ func (d *GormDatabase) CleanupExpiredClients(now time.Time) ([]*model.Client, er
 	for i, c := range expired {
 		ids[i] = c.ID
 	}
-	if err := d.DB.Where("id IN ?", ids).Delete(&model.Client{}).Error; err != nil {
-		return nil, err
-	}
-	return expired, nil
+	return expired, d.DB.Transaction(func(tx *gorm.DB) error {
+		if err := deleteClientMessageTargets(tx, ids); err != nil {
+			return err
+		}
+		return tx.Where("id IN ?", ids).Delete(&model.Client{}).Error
+	})
+}
+
+func deleteClientMessageTargets(tx *gorm.DB, clientIDs []uint) error {
+	return tx.Where("client_id IN ?", clientIDs).Delete(&model.MessageClient{}).Error
 }
 
 func (d *GormDatabase) notExpired(tx *gorm.DB) *gorm.DB {

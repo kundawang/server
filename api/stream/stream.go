@@ -80,17 +80,31 @@ func (a *API) NotifyDeletedClient(userID uint, token string) {
 }
 
 // Notify notifies the clients with the given userID that a new messages was created.
-func (a *API) Notify(userID uint, msg *model.MessageExternal) {
+// When clientIDs is non-empty, only connections of those clients receive the message;
+// an empty slice broadcasts to all connections of the user.
+func (a *API) Notify(userID uint, clientIDs []uint, msg *model.MessageExternal) {
 	a.lock.RLock()
 	defer a.lock.RUnlock()
 	if clients, ok := a.clients[userID]; ok {
 		for _, c := range clients {
+			if len(clientIDs) > 0 && !containsID(clientIDs, c.clientID) {
+				continue
+			}
 			select {
 			case c.write <- msg:
 			case <-c.closed:
 			}
 		}
 	}
+}
+
+func containsID(ids []uint, id uint) bool {
+	for _, candidate := range ids {
+		if candidate == id {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *API) remove(remove *client) {
@@ -151,10 +165,12 @@ func (a *API) Handle(ctx *gin.Context) {
 	}
 
 	var token string
+	var clientID uint
 	if c := auth.GetClient(ctx); c != nil {
 		token = c.Token
+		clientID = c.ID
 	}
-	client := newClient(conn, auth.GetUserID(ctx), token, a.remove)
+	client := newClient(conn, auth.GetUserID(ctx), clientID, token, a.remove)
 	a.register(client)
 	go client.startReading(a.pongTimeout)
 	go client.startWriteHandler(a.pingPeriod)

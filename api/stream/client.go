@@ -21,23 +21,25 @@ var writeJSON = func(conn *websocket.Conn, v any) error {
 }
 
 type client struct {
-	conn    *websocket.Conn
-	onClose func(*client)
-	write   chan *model.MessageExternal
-	closed  chan struct{}
-	userID  uint
-	token   string
-	once    once
+	conn     *websocket.Conn
+	onClose  func(*client)
+	write    chan *model.MessageExternal
+	closed   chan struct{}
+	userID   uint
+	clientID uint
+	token    string
+	once     once
 }
 
-func newClient(conn *websocket.Conn, userID uint, token string, onClose func(*client)) *client {
+func newClient(conn *websocket.Conn, userID uint, clientID uint, token string, onClose func(*client)) *client {
 	return &client{
-		conn:    conn,
-		write:   make(chan *model.MessageExternal, 1),
-		closed:  make(chan struct{}),
-		userID:  userID,
-		token:   token,
-		onClose: onClose,
+		conn:     conn,
+		write:    make(chan *model.MessageExternal, 1),
+		closed:   make(chan struct{}),
+		userID:   userID,
+		clientID: clientID,
+		token:    token,
+		onClose:  onClose,
 	}
 }
 

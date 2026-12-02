@@ -16,9 +16,10 @@ import (
 
 // The MessageDatabase interface for encapsulating database access.
 type MessageDatabase interface {
-	GetMessagesByApplicationSince(appID uint, limit int, since uint) ([]*model.Message, error)
+	GetMessagesByApplicationSince(appID uint, clientID uint, limit int, since uint) ([]*model.Message, error)
 	GetApplicationByID(id uint) (*model.Application, error)
-	GetMessagesByUserSince(userID uint, limit int, since uint) ([]*model.Message, error)
+	GetMessagesByUserSince(userID uint, clientID uint, limit int, since uint) ([]*model.Message, error)
+	GetClientsByUser(userID uint) ([]*model.Client, error)
 	DeleteMessageByID(id uint) error
 	GetMessageByID(id uint) (*model.Message, error)
 	DeleteMessagesByUser(userID uint) error
@@ -29,8 +30,10 @@ type MessageDatabase interface {
 var timeNow = time.Now
 
 // Notifier notifies when a new message was created.
+// clientIDs is the set of clients the message is targeted at; an empty slice means broadcast
+// to all clients of the user.
 type Notifier interface {
-	Notify(userID uint, message *model.MessageExternal)
+	Notify(userID uint, clientIDs []uint, message *model.MessageExternal)
 }
 
 // The MessageAPI provides handlers for managing messages.
@@ -87,14 +90,24 @@ type pagingParams struct {
 //	        $ref: "#/definitions/Error"
 func (a *MessageAPI) GetMessages(ctx *gin.Context) {
 	userID := auth.GetUserID(ctx)
+	clientID := requestClientID(ctx)
 	withPaging(ctx, func(params *pagingParams) {
 		// the +1 is used to check if there are more messages and will be removed on buildWithPaging
-		messages, err := a.DB.GetMessagesByUserSince(userID, params.Limit+1, params.Since)
+		messages, err := a.DB.GetMessagesByUserSince(userID, clientID, params.Limit+1, params.Since)
 		if success := successOrAbort(ctx, 500, err); !success {
 			return
 		}
 		ctx.JSON(200, buildWithPaging(ctx, params, messages))
 	})
+}
+
+// requestClientID returns the id of the authenticated client or 0 when the request
+// was not authenticated with a client token (f.ex. basic auth).
+func requestClientID(ctx *gin.Context) uint {
+	if client := auth.GetClient(ctx); client != nil {
+		return client.ID
+	}
+	return 0
 }
 
 func buildWithPaging(ctx *gin.Context, paging *pagingParams, messages []*model.Message) *model.PagedMessages {
@@ -182,7 +195,7 @@ func (a *MessageAPI) GetMessagesWithApplication(ctx *gin.Context) {
 			}
 			if app != nil && app.UserID == auth.GetUserID(ctx) {
 				// the +1 is used to check if there are more messages and will be removed on buildWithPaging
-				messages, err := a.DB.GetMessagesByApplicationSince(id, params.Limit+1, params.Since)
+				messages, err := a.DB.GetMessagesByApplicationSince(id, requestClientID(ctx), params.Limit+1, params.Since)
 				if success := successOrAbort(ctx, 500, err); !success {
 					return
 				}
@@ -332,6 +345,12 @@ func (a *MessageAPI) DeleteMessage(ctx *gin.Context) {
 // When authenticating with an application token, the application is derived from the
 // token and any "appid" in the body is ignored.
 //
+// __NOTE__: When "clientids" is set, the message is only delivered to the real-time
+// streams of the referenced clients and only visible in their message histories.
+// Every id must reference an existing client owned by the application owner, without
+// duplicates, otherwise the whole request is rejected. When omitted, the message is
+// broadcast to all clients of the user.
+//
 //	---
 //	consumes: [application/json]
 //	produces: [application/json]
@@ -383,11 +402,48 @@ func (a *MessageAPI) CreateMessage(ctx *gin.Context) {
 		app = fetchedApp
 	}
 
+	if len(message.ClientIDs) > 0 {
+		valid, err := a.validClientTargets(app.UserID, message.ClientIDs)
+		if success := successOrAbort(ctx, 500, err); !success {
+			return
+		}
+		if !valid {
+			ctx.AbortWithError(400, errors.New("clientids must reference existing clients of the application owner without duplicates"))
+			return
+		}
+	}
+
 	created, err := a.createMessage(app, &message)
 	if success := successOrAbort(ctx, 500, err); !success {
 		return
 	}
 	ctx.JSON(200, created)
+}
+
+// validClientTargets reports whether every id references an existing, non-expired client owned by
+// the user and no id is repeated. Nonexistent, foreign and duplicate ids are rejected uniformly.
+func (a *MessageAPI) validClientTargets(userID uint, clientIDs []uint) (bool, error) {
+	seen := make(map[uint]struct{}, len(clientIDs))
+	for _, id := range clientIDs {
+		if _, dup := seen[id]; dup {
+			return false, nil
+		}
+		seen[id] = struct{}{}
+	}
+	clients, err := a.DB.GetClientsByUser(userID)
+	if err != nil {
+		return false, err
+	}
+	owned := make(map[uint]struct{}, len(clients))
+	for _, client := range clients {
+		owned[client.ID] = struct{}{}
+	}
+	for _, id := range clientIDs {
+		if _, ok := owned[id]; !ok {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // createMessage fills in defaults from the application, stores the message and notifies the user.
@@ -405,7 +461,7 @@ func (a *MessageAPI) createMessage(app *model.Application, message *model.Create
 	if err := a.DB.CreateMessage(msgInternal); err != nil {
 		return nil, err
 	}
-	a.Notifier.Notify(app.UserID, toExternalMessage(msgInternal))
+	a.Notifier.Notify(app.UserID, msgInternal.ClientIDs, toExternalMessage(msgInternal))
 	return toExternalMessage(msgInternal), nil
 }
 
@@ -415,6 +471,7 @@ func toInternalMessage(msg *model.CreateMessage) *model.Message {
 		Message:       msg.Message,
 		Title:         msg.Title,
 		Date:          timeNow(),
+		ClientIDs:     msg.ClientIDs,
 	}
 	if msg.Priority != nil {
 		res.Priority = *msg.Priority
