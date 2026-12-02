@@ -20,6 +20,7 @@ import (
 	gerror "github.com/gotify/server/v3/error"
 	"github.com/gotify/server/v3/model"
 	"github.com/gotify/server/v3/plugin"
+	"github.com/gotify/server/v3/ratelimit"
 	"github.com/gotify/server/v3/ui"
 	"github.com/rs/zerolog/log"
 )
@@ -97,7 +98,11 @@ func Create(db *database.GormDatabase, vInfo *model.VersionInfo, conf *config.Co
 		LocalAuthEnabled: conf.LocalAuthEnabled,
 		CrossOrigin:      http.NewCrossOriginProtection(),
 	}
-	messageHandler := api.MessageAPI{Notifier: streamHandler, DB: db}
+	// The rate-limit clock reuses the database clock so tests that inject a
+	// fixed/fake NowFunc control quota windows as well; production passes
+	// time.Now from database.New. Bucket state is persisted in the database.
+	rateLimiter := ratelimit.New(database.NewRateLimitStore(db), ratelimit.ClockFunc(db.DB.NowFunc))
+	messageHandler := api.MessageAPI{Notifier: streamHandler, DB: db, RateLimiter: rateLimiter}
 	healthHandler := api.HealthAPI{DB: db}
 	clientHandler := api.ClientAPI{
 		DB:            db,
@@ -105,8 +110,9 @@ func Create(db *database.GormDatabase, vInfo *model.VersionInfo, conf *config.Co
 		NotifyDeleted: streamHandler.NotifyDeletedClient,
 	}
 	applicationHandler := api.ApplicationAPI{
-		DB:       db,
-		ImageDir: conf.UploadedImagesDir,
+		DB:          db,
+		ImageDir:    conf.UploadedImagesDir,
+		RateLimiter: rateLimiter,
 	}
 	sessionHandler := api.SessionAPI{DB: db, NotifyDeleted: streamHandler.NotifyDeletedClient, SecureCookie: conf.Server.SecureCookie, LocalAuthEnabled: conf.LocalAuthEnabled}
 	userChangeNotifier := new(api.UserChangeNotifier)

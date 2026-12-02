@@ -11,17 +11,31 @@ import React, {useState} from 'react';
 
 interface IProps {
     fClose: (token: string | null) => void;
-    fOnSubmit: (name: string, description: string, defaultPriority: number) => Promise<string>;
+    fOnSubmit: (
+        name: string,
+        description: string,
+        defaultPriority: number,
+        rateLimitPerMinute: number,
+        rateLimitBurst: number
+    ) => Promise<string>;
 }
 
 export const AddApplicationDialog = ({fClose, fOnSubmit}: IProps) => {
     const [name, setName] = useState('');
     const [description, setDescription] = useState('');
     const [defaultPriority, setDefaultPriority] = useState(0);
+    const [rateLimitPerMinute, setRateLimitPerMinute] = useState(0);
+    const [rateLimitBurst, setRateLimitBurst] = useState(0);
 
     const submitEnabled = name.length !== 0;
     const submitAndNext = async () => {
-        const token = await fOnSubmit(name, description, defaultPriority);
+        const token = await fOnSubmit(
+            name,
+            description,
+            defaultPriority,
+            rateLimitPerMinute,
+            rateLimitBurst
+        );
         fClose(token);
     };
 
@@ -59,6 +73,22 @@ export const AddApplicationDialog = ({fClose, fOnSubmit}: IProps) => {
                     label="Default Priority"
                     value={defaultPriority}
                     onChange={(value) => setDefaultPriority(value)}
+                    fullWidth
+                />
+                <NumberField
+                    margin="dense"
+                    className="rate-limit-per-minute"
+                    label="Rate limit (messages per minute, 0 = unlimited)"
+                    value={rateLimitPerMinute}
+                    onChange={(value) => setRateLimitPerMinute(value)}
+                    fullWidth
+                />
+                <NumberField
+                    margin="dense"
+                    className="rate-limit-burst"
+                    label="Burst (max immediate messages, 0 = same as rate)"
+                    value={rateLimitBurst}
+                    onChange={(value) => setRateLimitBurst(value)}
                     fullWidth
                 />
             </DialogContent>

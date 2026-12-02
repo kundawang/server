@@ -56,7 +56,14 @@ func (d *GormDatabase) CreateApplication(application *model.Application) error {
 
 // DeleteApplicationByID deletes an application by its id.
 func (d *GormDatabase) DeleteApplicationByID(id uint) error {
-	d.DeleteMessagesByApplication(id)
+	if err := d.DeleteMessagesByApplication(id); err != nil {
+		return err
+	}
+	// Remove the persisted rate-limit bucket so a later application (which may
+	// reuse the id) can never inherit the deleted application's quota state.
+	if err := d.DB.Where("app_id = ?", id).Delete(&model.RateLimitState{}).Error; err != nil {
+		return err
+	}
 	return d.DB.Where("id = ?", id).Delete(&model.Application{}).Error
 }
 

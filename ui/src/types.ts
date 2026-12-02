@@ -7,6 +7,8 @@ export interface IApplication {
     image: string;
     internal: boolean;
     defaultPriority: number;
+    rateLimitPerMinute: number;
+    rateLimitBurst: number;
     lastUsed: string | null;
     createdAt: string;
 }

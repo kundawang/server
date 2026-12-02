@@ -48,6 +48,22 @@ type Application struct {
 	// required: false
 	// example: 4
 	DefaultPriority int `form:"defaultPriority" query:"defaultPriority" json:"defaultPriority"`
+	// RateLimitPerMinute is the sustained maximum number of messages this
+	// application may publish per minute (the token-bucket refill rate).
+	// A value of 0 disables rate limiting and the application keeps the
+	// legacy unlimited behavior.
+	//
+	// required: false
+	// example: 60
+	RateLimitPerMinute int `form:"rateLimitPerMinute" query:"rateLimitPerMinute" json:"rateLimitPerMinute" binding:"min=0"`
+	// RateLimitBurst is the maximum number of messages that may be published
+	// in a short burst (the token-bucket capacity). When RateLimitPerMinute
+	// is greater than 0 and this value is 0, it defaults to
+	// RateLimitPerMinute.
+	//
+	// required: false
+	// example: 10
+	RateLimitBurst int `form:"rateLimitBurst" query:"rateLimitBurst" json:"rateLimitBurst" binding:"min=0"`
 	// The date the application was created.
 	//
 	// read only: true

@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gotify/server/v3/auth"
 	"github.com/gotify/server/v3/model"
+	"github.com/gotify/server/v3/ratelimit"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rs/zerolog/log"
 )
@@ -85,6 +86,11 @@ func (a *MCPAPI) sendMessage(app *model.Application, in SendMessageInput) (*mcp.
 	}
 	created, err := a.messages.createMessage(app, msg)
 	if err != nil {
+		var limited *ratelimit.RateLimitedError
+		if errors.As(err, &limited) {
+			return nil, nil, fmt.Errorf("rate limit exceeded for application %d; retry after %d second(s)",
+				app.ID, ratelimit.RetryAfterSeconds(limited.RetryAfter))
+		}
 		log.Error().Err(err).Uint("app_id", app.ID).Msg("MCP: could not create message")
 		return nil, nil, errors.New("failed to send message")
 	}

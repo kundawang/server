@@ -14,7 +14,9 @@ import (
 	"github.com/gotify/server/v3/auth"
 	"github.com/gotify/server/v3/fracdex"
 	"github.com/gotify/server/v3/model"
+	"github.com/gotify/server/v3/ratelimit"
 	"github.com/h2non/filetype"
+	"github.com/rs/zerolog/log"
 	"gorm.io/gorm"
 )
 
@@ -28,10 +30,18 @@ type ApplicationDatabase interface {
 	UpdateApplication(application *model.Application) error
 }
 
+// ApplicationRateLimitManager invalidates persisted rate-limit state when an
+// application is updated or deleted.
+type ApplicationRateLimitManager interface {
+	Reset(appID uint) error
+	Delete(appID uint) error
+}
+
 // The ApplicationAPI provides handlers for managing applications.
 type ApplicationAPI struct {
-	DB       ApplicationDatabase
-	ImageDir string
+	DB          ApplicationDatabase
+	ImageDir    string
+	RateLimiter ApplicationRateLimitManager
 }
 
 // Application Params Model
@@ -53,6 +63,18 @@ type ApplicationParams struct {
 	//
 	// example: 5
 	DefaultPriority int `form:"defaultPriority" query:"defaultPriority" json:"defaultPriority"`
+	// RateLimitPerMinute is the sustained maximum number of messages per
+	// minute allowed for this application. 0 (the default) disables rate
+	// limiting and keeps the legacy unlimited behavior.
+	//
+	// example: 60
+	RateLimitPerMinute int `form:"rateLimitPerMinute" query:"rateLimitPerMinute" json:"rateLimitPerMinute" binding:"min=0"`
+	// RateLimitBurst is the maximum number of messages allowed in a single
+	// burst (token-bucket capacity). When RateLimitPerMinute is set and this
+	// is 0, it defaults to RateLimitPerMinute.
+	//
+	// example: 10
+	RateLimitBurst int `form:"rateLimitBurst" query:"rateLimitBurst" json:"rateLimitBurst" binding:"min=0"`
 	// The sortKey for the application. Uses fractional indexing.
 	//
 	// example: a1
@@ -98,15 +120,18 @@ func (a *ApplicationAPI) CreateApplication(ctx *gin.Context) {
 		if !validateSortKey(ctx, applicationParams.SortKey) {
 			return
 		}
+		rateCfg := ratelimit.Normalize(applicationParams.RateLimitPerMinute, applicationParams.RateLimitBurst)
 		tokenPublic, tokenPrivate := generateApplicationToken()
 		app := model.Application{
-			Name:            applicationParams.Name,
-			Description:     applicationParams.Description,
-			DefaultPriority: applicationParams.DefaultPriority,
-			SortKey:         applicationParams.SortKey,
-			Token:           tokenPublic,
-			UserID:          auth.GetUserID(ctx),
-			Internal:        false,
+			Name:               applicationParams.Name,
+			Description:        applicationParams.Description,
+			DefaultPriority:    applicationParams.DefaultPriority,
+			RateLimitPerMinute: rateCfg.RatePerMinute,
+			RateLimitBurst:     rateCfg.Burst,
+			SortKey:            applicationParams.SortKey,
+			Token:              tokenPublic,
+			UserID:             auth.GetUserID(ctx),
+			Internal:           false,
 		}
 
 		if err := a.DB.CreateApplication(&app); err != nil {
@@ -206,6 +231,15 @@ func (a *ApplicationAPI) DeleteApplication(ctx *gin.Context) {
 			if success := successOrAbort(ctx, 500, a.DB.DeleteApplicationByID(id)); !success {
 				return
 			}
+			// Drop persisted rate-limit state so it can never pollute a
+			// later application reusing this id. The database delete
+			// already removes the state row; this invokes the limiter
+			// hook as well.
+			if a.RateLimiter != nil {
+				if err := a.RateLimiter.Delete(id); err != nil {
+					log.Warn().Err(err).Uint("app_id", id).Msg("Failed to delete application rate limit state")
+				}
+			}
 			if app.Image != "" {
 				os.Remove(a.ImageDir + app.Image)
 			}
@@ -270,9 +304,14 @@ func (a *ApplicationAPI) UpdateApplication(ctx *gin.Context) {
 				if !validateSortKey(ctx, applicationParams.SortKey) {
 					return
 				}
+				newRateCfg := ratelimit.Normalize(applicationParams.RateLimitPerMinute, applicationParams.RateLimitBurst)
+				rateConfigChanged := ratelimit.ConfigFromApplication(app) != newRateCfg
+
 				app.Description = applicationParams.Description
 				app.Name = applicationParams.Name
 				app.DefaultPriority = applicationParams.DefaultPriority
+				app.RateLimitPerMinute = newRateCfg.RatePerMinute
+				app.RateLimitBurst = newRateCfg.Burst
 				if applicationParams.SortKey != "" {
 					app.SortKey = applicationParams.SortKey
 				}
@@ -280,6 +319,15 @@ func (a *ApplicationAPI) UpdateApplication(ctx *gin.Context) {
 				if err := a.DB.UpdateApplication(app); err != nil {
 					handleApplicationError(ctx, err)
 					return
+				}
+				if rateConfigChanged && a.RateLimiter != nil {
+					// Start the new configuration with a fresh full bucket so
+					// accumulated tokens from the previous limits cannot leak
+					// into the updated application. The store also resets on a
+					// configuration signature mismatch as a second guard.
+					if err := a.RateLimiter.Reset(id); err != nil {
+						log.Warn().Err(err).Uint("app_id", id).Msg("Failed to reset application rate limit state")
+					}
 				}
 				ctx.JSON(200, sanitizeApplication(app))
 			}

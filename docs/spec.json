@@ -1592,6 +1592,12 @@
             "schema": {
               "$ref": "#/definitions/Error"
             }
+          },
+          "429": {
+            "description": "Too Many Requests (per-application rate limit exceeded; the Retry-After header gives the number of seconds to wait)",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
           }
         }
       },
@@ -2604,6 +2610,20 @@
           "x-go-name": "Name",
           "example": "Backup Server"
         },
+        "rateLimitBurst": {
+          "description": "RateLimitBurst is the maximum number of messages that may be published\nin a short burst (the token-bucket capacity). When RateLimitPerMinute\nis greater than 0 and this value is 0, it defaults to\nRateLimitPerMinute.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "RateLimitBurst",
+          "example": 10
+        },
+        "rateLimitPerMinute": {
+          "description": "RateLimitPerMinute is the sustained maximum number of messages this\napplication may publish per minute (the token-bucket refill rate).\nA value of 0 disables rate limiting and the application keeps the\nlegacy unlimited behavior.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "RateLimitPerMinute",
+          "example": 60
+        },
         "sortKey": {
           "description": "The sort key of this application. Uses fractional indexing.",
           "type": "string",
@@ -2646,6 +2666,20 @@
           "type": "string",
           "x-go-name": "Name",
           "example": "Backup Server"
+        },
+        "rateLimitBurst": {
+          "description": "RateLimitBurst is the maximum number of messages allowed in a single\nburst (token-bucket capacity). When RateLimitPerMinute is set and this\nis 0, it defaults to RateLimitPerMinute.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "RateLimitBurst",
+          "example": 10
+        },
+        "rateLimitPerMinute": {
+          "description": "RateLimitPerMinute is the sustained maximum number of messages per\nminute allowed for this application. 0 (the default) disables rate\nlimiting and keeps the legacy unlimited behavior.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "RateLimitPerMinute",
+          "example": 60
         },
         "sortKey": {
           "description": "The sortKey for the application. Uses fractional indexing.",

@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin/binding"
 	"github.com/gotify/server/v3/auth"
 	"github.com/gotify/server/v3/model"
+	"github.com/gotify/server/v3/ratelimit"
 )
 
 // The MessageDatabase interface for encapsulating database access.
@@ -33,10 +35,18 @@ type Notifier interface {
 	Notify(userID uint, message *model.MessageExternal)
 }
 
+// RateLimiter atomically acquires one message-sending token for an
+// application. A nil RateLimiter disables rate limiting and preserves the
+// legacy behavior for unconfigured deployments/tests.
+type RateLimiter interface {
+	Acquire(app *model.Application) (*ratelimit.Decision, error)
+}
+
 // The MessageAPI provides handlers for managing messages.
 type MessageAPI struct {
-	DB       MessageDatabase
-	Notifier Notifier
+	DB          MessageDatabase
+	Notifier    Notifier
+	RateLimiter RateLimiter
 }
 
 type pagingParams struct {
@@ -360,6 +370,11 @@ func (a *MessageAPI) DeleteMessage(ctx *gin.Context) {
 //	    description: Forbidden
 //	    schema:
 //	        $ref: "#/definitions/Error"
+//	  429:
+//	    description: Too Many Requests (per-application rate limit exceeded;
+//	     the Retry-After header gives the number of seconds to wait)
+//	    schema:
+//	        $ref: "#/definitions/Error"
 func (a *MessageAPI) CreateMessage(ctx *gin.Context) {
 	message := model.CreateMessage{}
 	if err := ctx.Bind(&message); err != nil {
@@ -384,14 +399,41 @@ func (a *MessageAPI) CreateMessage(ctx *gin.Context) {
 	}
 
 	created, err := a.createMessage(app, &message)
-	if success := successOrAbort(ctx, 500, err); !success {
+	if err != nil {
+		var limited *ratelimit.RateLimitedError
+		if errors.As(err, &limited) {
+			// Set the retry hint before aborting so the header is flushed with
+			// the 429 status. No message was stored and no push was sent.
+			ctx.Header("Retry-After", strconv.Itoa(ratelimit.RetryAfterSeconds(limited.RetryAfter)))
+			ctx.AbortWithError(http.StatusTooManyRequests, err)
+			return
+		}
+		if success := successOrAbort(ctx, 500, err); !success {
+			return
+		}
 		return
 	}
 	ctx.JSON(200, created)
 }
 
-// createMessage fills in defaults from the application, stores the message and notifies the user.
+// createMessage fills in defaults from the application, enforces the
+// per-application rate limit, stores the message and notifies the user.
+//
+// The quota deduction happens atomically (inside the rate limiter's
+// transaction) before the message is written to the database and before the
+// real-time push, so an over-limit request never produces a message or a
+// notification.
 func (a *MessageAPI) createMessage(app *model.Application, message *model.CreateMessage) (*model.MessageExternal, error) {
+	if a.RateLimiter != nil {
+		decision, err := a.RateLimiter.Acquire(app)
+		if err != nil {
+			return nil, err
+		}
+		if !decision.Allowed {
+			return nil, &ratelimit.RateLimitedError{AppID: app.ID, RetryAfter: decision.RetryAfter}
+		}
+	}
+
 	message.ApplicationID = app.ID
 	if strings.TrimSpace(message.Title) == "" {
 		message.Title = app.Name

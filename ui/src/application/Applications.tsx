@@ -178,12 +178,27 @@ const Applications = observer(() => {
             {toUpdateApp != null && (
                 <UpdateApplicationDialog
                     fClose={() => setToUpdateApp(undefined)}
-                    fOnSubmit={(name, description, defaultPriority) =>
-                        appStore.update({...toUpdateApp, name, description, defaultPriority})
+                    fOnSubmit={(
+                        name,
+                        description,
+                        defaultPriority,
+                        rateLimitPerMinute,
+                        rateLimitBurst
+                    ) =>
+                        appStore.update({
+                            ...toUpdateApp,
+                            name,
+                            description,
+                            defaultPriority,
+                            rateLimitPerMinute,
+                            rateLimitBurst,
+                        })
                     }
                     initialDescription={toUpdateApp?.description}
                     initialName={toUpdateApp?.name}
                     initialDefaultPriority={toUpdateApp?.defaultPriority}
+                    initialRateLimitPerMinute={toUpdateApp?.rateLimitPerMinute ?? 0}
+                    initialRateLimitBurst={toUpdateApp?.rateLimitBurst ?? 0}
                 />
             )}
             {toRegenerateTokenApp != null && (
