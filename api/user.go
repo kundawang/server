@@ -19,6 +19,9 @@ type UserDatabase interface {
 	GetUserByName(name string) (*model.User, error)
 	DeleteUserByID(id uint) error
 	UpdateUser(user *model.User) error
+	UpdateUserFields(user *model.User, fields ...string) error
+	UpdateUserAdmin(id uint, admin bool) error
+	UpdateUserAdminIfNotOIDC(id uint, admin bool) (bool, error)
 	CreateUser(user *model.User) error
 	CountUser(condition ...any) (int64, error)
 }
@@ -57,12 +60,20 @@ func (c *UserChangeNotifier) fireUserAdded(uid uint) error {
 	return nil
 }
 
+// errOIDCManagedAdmin is returned when the admin permission of a user is
+// managed by the OIDC identity provider and therefore cannot be changed
+// manually.
+var errOIDCManagedAdmin = errors.New("the admin permission of this user is managed by the OIDC identity provider and cannot be changed")
+
 // The UserAPI provides handlers for managing users.
 type UserAPI struct {
 	DB                 UserDatabase
 	PasswordStrength   int
 	UserChangeNotifier *UserChangeNotifier
 	Registration       bool
+	// OIDCAdminManaged reports whether the admin permission of users linked to
+	// an OIDC identity is managed by the identity provider.
+	OIDCAdminManaged bool
 }
 
 // GetUsers returns all the users
@@ -401,7 +412,9 @@ func (a *UserAPI) ChangePassword(ctx *gin.Context) {
 			return
 		}
 		user.Pass = pw
-		successOrAbort(ctx, 500, a.DB.UpdateUser(user))
+		// Only update the password column so that a concurrent OIDC login which
+		// changes the admin permission is not overwritten with a stale value.
+		successOrAbort(ctx, 500, a.DB.UpdateUserFields(user, "pass"))
 	}
 }
 
@@ -459,17 +472,30 @@ func (a *UserAPI) UpdateUserByID(ctx *gin.Context) {
 				return
 			}
 			if dbUser != nil {
+				// When group mapping is configured, the admin permission of users
+				// linked to an OIDC identity is owned by the identity provider and
+				// is synced on every login. Reject manual changes instead of letting
+				// the next login silently overwrite them.
+				oidcManaged := a.OIDCAdminManaged && dbUser.OIDCID != nil
+				if oidcManaged && updatedUser.Admin != dbUser.Admin {
+					ctx.AbortWithError(http.StatusForbidden, errOIDCManagedAdmin)
+					return
+				}
+
 				adminCount, err := a.DB.CountUser(&model.User{Admin: true})
 				if success := successOrAbort(ctx, 500, err); !success {
 					return
 				}
-				if !updatedUser.Admin && dbUser.Admin && adminCount == 1 {
+				newAdmin := updatedUser.Admin
+				if oidcManaged {
+					newAdmin = dbUser.Admin
+				}
+				if !newAdmin && dbUser.Admin && adminCount == 1 {
 					ctx.AbortWithError(400, errors.New("cannot delete last admin"))
 					return
 				}
 
 				dbUser.Name = updatedUser.Name
-				dbUser.Admin = updatedUser.Admin
 
 				if updatedUser.Pass != "" {
 					if err := password.ValidateNewPassword(updatedUser.Pass); err != nil {
@@ -483,8 +509,45 @@ func (a *UserAPI) UpdateUserByID(ctx *gin.Context) {
 					}
 					dbUser.Pass = pw
 				}
-				if success := successOrAbort(ctx, 500, a.DB.UpdateUser(dbUser)); !success {
+
+				// Apply the admin change before any other write so that a request
+				// rejected because the permission is provider-managed does not
+				// leave a partial update behind.
+				if !oidcManaged && updatedUser.Admin != dbUser.Admin {
+					if a.OIDCAdminManaged {
+						// The user was not bound to an OIDC identity when it was read
+						// above. Apply the change conditionally so that we cannot
+						// overwrite an identity binding (and the permission it
+						// resolved) that committed in the meantime.
+						applied, err := a.DB.UpdateUserAdminIfNotOIDC(id, updatedUser.Admin)
+						if success := successOrAbort(ctx, 500, err); !success {
+							return
+						}
+						if !applied {
+							ctx.AbortWithError(http.StatusForbidden, errOIDCManagedAdmin)
+							return
+						}
+					} else if success := successOrAbort(ctx, 500, a.DB.UpdateUserAdmin(id, updatedUser.Admin)); !success {
+						return
+					}
+					dbUser.Admin = updatedUser.Admin
+				}
+
+				// Only write the columns that were actually changed. Writing the
+				// whole row would let a concurrent OIDC login and this request
+				// overwrite each other's changes (for example the admin permission
+				// or the OIDC identity binding).
+				fields := []string{"name"}
+				if updatedUser.Pass != "" {
+					fields = append(fields, "pass")
+				}
+				if success := successOrAbort(ctx, 500, a.DB.UpdateUserFields(dbUser, fields...)); !success {
 					return
+				}
+				// Return the latest admin state: a concurrent OIDC login may have
+				// changed it after our write, and that value is authoritative.
+				if stored, err := a.DB.GetUserByID(id); err == nil && stored != nil {
+					dbUser.Admin = stored.Admin
 				}
 				ctx.JSON(200, toExternalUser(dbUser))
 			} else {

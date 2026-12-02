@@ -452,11 +452,11 @@ func (a *OIDCAPI) resolveUser(idToken *oidc.IDTokenClaims, info *oidc.UserInfo) 
 	}
 
 	if user != nil {
-		if len(a.GroupsAdmin) > 0 && user.Admin != hasAdminGroup {
-			user.Admin = hasAdminGroup
-			if err := a.DB.UpdateUser(user); err != nil {
+		if a.adminMappingEnabled() && user.Admin != hasAdminGroup {
+			if err := a.DB.UpdateUserAdmin(user.ID, hasAdminGroup); err != nil {
 				return nil, http.StatusInternalServerError, fmt.Errorf("database error: %w", err)
 			}
+			user.Admin = hasAdminGroup
 			log.Warn().Str("oidc_id", oidcID).Str("username", user.Name).Bool("admin", user.Admin).Msg("OIDC change permission")
 		}
 		return user, 0, nil
@@ -491,10 +491,12 @@ func (a *OIDCAPI) linkExistingUser(user *model.User, oidcID string, hasAdminGrou
 		return nil, http.StatusForbidden, fmt.Errorf("the user %s is already bound to a different OIDC identity", user.Name)
 	}
 	user.OIDCID = &oidcID
-	if len(a.GroupsAdmin) > 0 {
+	fields := []string{"oidc_id"}
+	if a.adminMappingEnabled() {
 		user.Admin = hasAdminGroup
+		fields = append(fields, "admin")
 	}
-	if err := a.DB.UpdateUser(user); err != nil {
+	if err := a.DB.UpdateUserFields(user, fields...); err != nil {
 		return nil, http.StatusInternalServerError, fmt.Errorf("failed to bind user to OIDC identity: %w", err)
 	}
 	log.Warn().Str("oidc_id", oidcID).Str("username", user.Name).Bool("admin", user.Admin).Msg("OIDC link by username")
@@ -511,7 +513,7 @@ func (a *OIDCAPI) registerUser(username, oidcID string, hasAdminGroup bool) (*mo
 		OIDCID: &oidcID,
 	}
 
-	if len(a.GroupsAdmin) > 0 {
+	if a.adminMappingEnabled() {
 		user.Admin = hasAdminGroup
 	}
 
@@ -548,6 +550,16 @@ func (a *OIDCAPI) popPendingSession(key string) (*pendingOIDCSession, bool) {
 		return session, true
 	}
 	return nil, false
+}
+
+// adminMappingEnabled reports whether the admin permission of OIDC users is
+// managed by the identity provider via GOTIFY_OIDC_GROUPS_ADMIN.
+//
+// Group mapping is only active when the groups claim is configured. Without it
+// no group is ever resolved, so the admin flag must stay manually managed
+// instead of being reset to false on every login.
+func (a *OIDCAPI) adminMappingEnabled() bool {
+	return a.GroupsClaim != "" && len(a.GroupsAdmin) > 0
 }
 
 func (a *OIDCAPI) resolvePermission(idTokenClaims, userInfoClaims map[string]any) (bool, int, error) {

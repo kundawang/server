@@ -86,6 +86,33 @@ func (d *GormDatabase) UpdateUser(user *model.User) error {
 	return d.updateExisting(user)
 }
 
+// UpdateUserFields updates only the given columns of a user.
+//
+// Unlike UpdateUser this does not write stale values of all other columns back
+// to the database, which prevents concurrent logins and management requests
+// from overwriting each other (for example the admin permission or the OIDC
+// identity binding).
+func (d *GormDatabase) UpdateUserFields(user *model.User, fields ...string) error {
+	return d.DB.Model(user).Select(fields).Updates(user).Error
+}
+
+// UpdateUserAdmin updates only the admin permission of a user.
+func (d *GormDatabase) UpdateUserAdmin(id uint, admin bool) error {
+	return d.DB.Model(&model.User{}).Where("id = ?", id).Update("admin", admin).Error
+}
+
+// UpdateUserAdminIfNotOIDC updates only the admin permission of a user, but
+// only when the user is not linked to an OIDC identity. It reports whether a
+// row was updated.
+//
+// This closes the race where a management request reads a user before an OIDC
+// login links it to an identity: the conditional update then affects no rows
+// and cannot overwrite the permission resolved by the identity provider.
+func (d *GormDatabase) UpdateUserAdminIfNotOIDC(id uint, admin bool) (bool, error) {
+	result := d.DB.Model(&model.User{}).Where("id = ? AND oidc_id IS NULL", id).Update("admin", admin)
+	return result.RowsAffected > 0, result.Error
+}
+
 // CreateUser creates a user.
 func (d *GormDatabase) CreateUser(user *model.User) error {
 	return d.DB.Create(user).Error

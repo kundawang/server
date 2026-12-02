@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gotify/server/v3/auth/password"
 	"github.com/gotify/server/v3/config"
 	"github.com/gotify/server/v3/mode"
 	"github.com/gotify/server/v3/model"
@@ -449,6 +450,165 @@ func (s *IntegrationSuite) TestCreateUser_RequiresElevatedAdmin() {
 	created, err := s.db.GetUserByName("newadmin")
 	assert.NoError(s.T(), err)
 	assert.NotNil(s.T(), created)
+}
+
+func TestOIDCAdminMapping(t *testing.T) {
+	// Create() initializes the OIDC provider when OIDC is enabled, so expose a
+	// minimal discovery document for the duration of the test.
+	var issuer string
+	discovery := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"issuer":                 issuer,
+			"authorization_endpoint": issuer + "/authorize",
+			"token_endpoint":         issuer + "/token",
+			"userinfo_endpoint":      issuer + "/userinfo",
+			"jwks_uri":               issuer + "/keys",
+		})
+	}))
+	defer discovery.Close()
+	issuer = discovery.URL
+
+	tests := []struct {
+		name           string
+		groupsClaim    string
+		groupsAdmin    []string
+		oidcUser       bool
+		startAdmin     bool
+		requestedAdmin bool
+		wantStatus     int
+		wantAdmin      bool
+	}{
+		{
+			name:           "mapping enabled rejects granting admin to OIDC user",
+			groupsClaim:    "groups",
+			groupsAdmin:    []string{"admins"},
+			oidcUser:       true,
+			startAdmin:     false,
+			requestedAdmin: true,
+			wantStatus:     403,
+			wantAdmin:      false,
+		},
+		{
+			name:           "mapping enabled rejects revoking admin from OIDC user",
+			groupsClaim:    "groups",
+			groupsAdmin:    []string{"admins"},
+			oidcUser:       true,
+			startAdmin:     true,
+			requestedAdmin: false,
+			wantStatus:     403,
+			wantAdmin:      true,
+		},
+		{
+			name:           "mapping enabled leaves local user manageable",
+			groupsClaim:    "groups",
+			groupsAdmin:    []string{"admins"},
+			oidcUser:       false,
+			startAdmin:     false,
+			requestedAdmin: true,
+			wantStatus:     200,
+			wantAdmin:      true,
+		},
+		{
+			name:           "mapping disabled allows changing OIDC user",
+			groupsClaim:    "groups",
+			groupsAdmin:    nil,
+			oidcUser:       true,
+			startAdmin:     false,
+			requestedAdmin: true,
+			wantStatus:     200,
+			wantAdmin:      true,
+		},
+		{
+			name:           "admin groups configured without groups claim keeps OIDC user manageable",
+			groupsClaim:    "",
+			groupsAdmin:    []string{"admins"},
+			oidcUser:       true,
+			startAdmin:     false,
+			requestedAdmin: true,
+			wantStatus:     200,
+			wantAdmin:      true,
+		},
+		{
+			name:           "mapping disabled leaves local user manageable",
+			groupsClaim:    "groups",
+			groupsAdmin:    nil,
+			oidcUser:       false,
+			startAdmin:     false,
+			requestedAdmin: true,
+			wantStatus:     200,
+			wantAdmin:      true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			mode.Set(mode.TestDev)
+			db := testdb.NewDBWithDefaultUser(t)
+			defer db.Close()
+
+			oidcID := "https://issuer.example.com#subject"
+			user := &model.User{ID: 2, Name: "managed", Admin: tc.startAdmin}
+			if tc.oidcUser {
+				user.OIDCID = &oidcID
+			}
+			assert.NoError(t, db.CreateUser(user))
+
+			g, closable := Create(
+				db.GormDatabase,
+				&model.VersionInfo{Version: "1.0.0"},
+				&config.Configuration{
+					Server:           config.Server{MaxBodyBytes: 1024},
+					PassStrength:     5,
+					LocalAuthEnabled: true,
+					OIDC:             config.OIDC{Enabled: true, Issuer: issuer, ClientID: "client", ClientSecret: "secret", GroupsClaim: tc.groupsClaim, GroupsAdmin: tc.groupsAdmin},
+				},
+			)
+			defer closable()
+			server := httptest.NewServer(g)
+			defer server.Close()
+
+			req, err := http.NewRequest("POST", server.URL+"/user/2",
+				strings.NewReader(fmt.Sprintf(`{"name": "managed", "pass": "", "admin": %t}`, tc.requestedAdmin)))
+			assert.NoError(t, err)
+			req.Header.Set("Content-Type", "application/json")
+			req.SetBasicAuth("admin", "pw")
+
+			res, err := client.Do(req)
+			assert.NoError(t, err)
+			defer res.Body.Close()
+			assert.Equal(t, tc.wantStatus, res.StatusCode)
+
+			stored, err := db.GetUserByID(2)
+			assert.NoError(t, err)
+			assert.Equal(t, tc.wantAdmin, stored.Admin)
+
+			if tc.wantStatus == http.StatusForbidden {
+				var body model.Error
+				assert.NoError(t, json.NewDecoder(res.Body).Decode(&body))
+				assert.Contains(t, body.ErrorDescription, "managed by the OIDC identity provider")
+			}
+
+			// Acceptance: the stored flag must be what actually grants admin API
+			// access. A non-admin must be forbidden from the admin-only API.
+			pw, err := password.CreatePassword("secret", 5)
+			assert.NoError(t, err)
+			assert.NoError(t, db.UpdateUserFields(&model.User{ID: 2, Pass: pw}, "pass"))
+
+			adminReq, err := http.NewRequest("GET", server.URL+"/user", nil)
+			assert.NoError(t, err)
+			adminReq.SetBasicAuth("managed", "secret")
+			adminRes, err := client.Do(adminReq)
+			assert.NoError(t, err)
+			defer adminRes.Body.Close()
+
+			wantAdminAccess := http.StatusOK
+			if !tc.wantAdmin {
+				wantAdminAccess = http.StatusForbidden
+			}
+			assert.Equal(t, wantAdminAccess, adminRes.StatusCode)
+		})
+	}
 }
 
 func (s *IntegrationSuite) newRequest(method, url, body string) *http.Request {

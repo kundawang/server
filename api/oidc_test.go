@@ -18,6 +18,7 @@ import (
 	"github.com/gotify/server/v3/model"
 	"github.com/gotify/server/v3/test/testdb"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"github.com/zitadel/oidc/v3/pkg/client/rp"
 	"github.com/zitadel/oidc/v3/pkg/oidc"
@@ -579,6 +580,88 @@ func (s *OIDCSuite) Test_ResolveUser_GroupsFromUserInfoFallback() {
 	assert.NoError(s.T(), err)
 	assert.Equal(s.T(), 0, status)
 	assert.True(s.T(), user.Admin)
+}
+
+func (s *OIDCSuite) Test_ResolveUser_ConvergesAdminToGroups() {
+	s.a.GroupsClaim = "groups"
+	s.a.GroupsAdmin = []string{"admins"}
+
+	claims := func(groups []any) map[string]any {
+		return map[string]any{"preferred_username": "newuser", "groups": groups}
+	}
+	info := &oidc.UserInfo{Subject: "sub-1", Claims: claims([]any{"admins"})}
+	user, status, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
+	assert.NoError(s.T(), err)
+	assert.Equal(s.T(), 0, status)
+	assert.True(s.T(), user.Admin)
+
+	// The identity provider removes the user from the admin group.
+	info.Claims = claims([]any{"users"})
+	user, status, err = s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
+	assert.NoError(s.T(), err)
+	assert.Equal(s.T(), 0, status)
+	assert.False(s.T(), user.Admin)
+	dbUser, err := s.db.GetUserByID(user.ID)
+	assert.NoError(s.T(), err)
+	assert.False(s.T(), dbUser.Admin)
+
+	// And grants it again.
+	info.Claims = claims([]any{"admins"})
+	user, status, err = s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
+	assert.NoError(s.T(), err)
+	assert.Equal(s.T(), 0, status)
+	assert.True(s.T(), user.Admin)
+	dbUser, err = s.db.GetUserByID(user.ID)
+	assert.NoError(s.T(), err)
+	assert.True(s.T(), dbUser.Admin)
+}
+
+func (s *OIDCSuite) Test_ResolveUser_AdminSyncDoesNotClobberOtherFields() {
+	s.a.GroupsClaim = "groups"
+	s.a.GroupsAdmin = []string{"admins"}
+
+	info := &oidc.UserInfo{Subject: "sub-1", Claims: map[string]any{
+		"preferred_username": "newuser",
+		"groups":             []any{"admins"},
+	}}
+	user, _, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
+	assert.NoError(s.T(), err)
+
+	// While the user is logged in, the password is changed through the API.
+	pw := []byte("password-hash")
+	require.NoError(s.T(), s.db.UpdateUserFields(&model.User{ID: user.ID, Pass: pw}, "pass"))
+
+	info.Claims["groups"] = []any{"users"}
+	_, _, err = s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
+	assert.NoError(s.T(), err)
+
+	dbUser, err := s.db.GetUserByID(user.ID)
+	assert.NoError(s.T(), err)
+	assert.False(s.T(), dbUser.Admin)
+	assert.Equal(s.T(), pw, dbUser.Pass, "password must not be reset by the admin sync")
+}
+
+func (s *OIDCSuite) Test_ResolveUser_MappingDisabledKeepsManualAdmin() {
+	s.a.GroupsClaim = "groups"
+	s.a.GroupsAdmin = nil
+
+	info := &oidc.UserInfo{Subject: "sub-1", Claims: map[string]any{
+		"preferred_username": "newuser",
+		"groups":             []any{"users"},
+	}}
+	user, _, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
+	assert.NoError(s.T(), err)
+	assert.False(s.T(), user.Admin)
+
+	// An administrator grants the permission manually.
+	require.NoError(s.T(), s.db.UpdateUserAdmin(user.ID, true))
+
+	user, _, err = s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
+	assert.NoError(s.T(), err)
+	assert.True(s.T(), user.Admin, "without mapping the login must not change the admin flag")
+	dbUser, err := s.db.GetUserByID(user.ID)
+	assert.NoError(s.T(), err)
+	assert.True(s.T(), dbUser.Admin)
 }
 
 // --- createClient ---

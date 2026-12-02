@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -413,6 +414,138 @@ func (s *UserSuite) Test_UpdateUserByID_PreservesOIDCID() {
 	user, err := s.db.GetUserByID(2)
 	assert.NoError(s.T(), err)
 	assert.NotNil(s.T(), user)
+	if assert.NotNil(s.T(), user.OIDCID) {
+		assert.Equal(s.T(), oidcID, *user.OIDCID)
+	}
+}
+
+var testOIDCID = "https://issuer.example.com#subject"
+
+// updateUserByID posts an update for the given user and returns the recorder.
+func (s *UserSuite) updateUserByID(id uint, body string) *httptest.ResponseRecorder {
+	s.recorder = httptest.NewRecorder()
+	s.ctx, _ = gin.CreateTestContext(s.recorder)
+	s.ctx.Params = gin.Params{{Key: "id", Value: fmt.Sprint(id)}}
+	s.ctx.Request = httptest.NewRequest("POST", "/user/"+fmt.Sprint(id), strings.NewReader(body))
+	s.ctx.Request.Header.Set("Content-Type", "application/json")
+	s.a.UpdateUserByID(s.ctx)
+	return s.recorder
+}
+
+func (s *UserSuite) Test_UpdateUserByID_OIDCAdminManaged_RejectGrantAdmin() {
+	s.a.OIDCAdminManaged = true
+	s.db.CreateUser(&model.User{ID: 2, Name: "nico", Admin: false, OIDCID: &testOIDCID})
+
+	recorder := s.updateUserByID(2, `{"name": "nico", "pass": "", "admin": true}`)
+
+	assert.Equal(s.T(), 403, recorder.Code)
+	if assert.NotEmpty(s.T(), s.ctx.Errors) {
+		assert.Contains(s.T(), s.ctx.Errors.Last().Err.Error(), "managed by the OIDC identity provider")
+	}
+	user, err := s.db.GetUserByID(2)
+	assert.NoError(s.T(), err)
+	assert.False(s.T(), user.Admin, "the admin flag must not be changed")
+}
+
+func (s *UserSuite) Test_UpdateUserByID_OIDCAdminManaged_RejectRevokeAdmin() {
+	s.a.OIDCAdminManaged = true
+	s.db.CreateUser(&model.User{ID: 2, Name: "nico", Admin: true, OIDCID: &testOIDCID})
+
+	recorder := s.updateUserByID(2, `{"name": "nico", "pass": "", "admin": false}`)
+
+	assert.Equal(s.T(), 403, recorder.Code)
+	user, err := s.db.GetUserByID(2)
+	assert.NoError(s.T(), err)
+	assert.True(s.T(), user.Admin, "the admin flag must not be changed")
+}
+
+func (s *UserSuite) Test_UpdateUserByID_OIDCAdminManaged_KeepsAdminWhenFlagUnchanged() {
+	s.a.OIDCAdminManaged = true
+	s.db.CreateUser(&model.User{ID: 2, Name: "nico", Admin: true, OIDCID: &testOIDCID})
+
+	recorder := s.updateUserByID(2, `{"name": "tom", "pass": "", "admin": true}`)
+
+	assert.Equal(s.T(), 200, recorder.Code)
+	user, err := s.db.GetUserByID(2)
+	assert.NoError(s.T(), err)
+	assert.Equal(s.T(), "tom", user.Name, "other fields stay editable")
+	assert.True(s.T(), user.Admin)
+}
+
+func (s *UserSuite) Test_UpdateUserByID_OIDCAdminManaged_AllowsLocalUserChange() {
+	s.a.OIDCAdminManaged = true
+	s.db.CreateUser(&model.User{ID: 2, Name: "nico", Admin: false})
+
+	recorder := s.updateUserByID(2, `{"name": "nico", "pass": "", "admin": true}`)
+
+	assert.Equal(s.T(), 200, recorder.Code)
+	user, err := s.db.GetUserByID(2)
+	assert.NoError(s.T(), err)
+	assert.True(s.T(), user.Admin, "local users are still managed manually")
+}
+
+func (s *UserSuite) Test_UpdateUserByID_OIDCMappingDisabled_AllowsOIDCUserChange() {
+	s.a.OIDCAdminManaged = false
+	s.db.CreateUser(&model.User{ID: 2, Name: "nico", Admin: false, OIDCID: &testOIDCID})
+
+	recorder := s.updateUserByID(2, `{"name": "nico", "pass": "", "admin": true}`)
+
+	assert.Equal(s.T(), 200, recorder.Code)
+	user, err := s.db.GetUserByID(2)
+	assert.NoError(s.T(), err)
+	assert.True(s.T(), user.Admin, "without mapping OIDC users are managed manually")
+	assert.NotNil(s.T(), user.OIDCID)
+}
+
+func (s *UserSuite) Test_UpdateUserByID_OIDCAdminManaged_ConcurrentBindingRejectsChange() {
+	// Simulate a concurrent OIDC login linking the user between the read and
+	// the write of this request. The conditional update must not overwrite the
+	// permission owned by the identity provider.
+	s.a.OIDCAdminManaged = true
+	s.db.CreateUser(&model.User{ID: 2, Name: "nico", Admin: false})
+
+	stale, err := s.db.GetUserByID(2)
+	require.NoError(s.T(), err)
+	require.Nil(s.T(), stale.OIDCID)
+
+	// The login binds the user and grants admin before the management request
+	// writes its result.
+	linked := *stale
+	linked.OIDCID = &testOIDCID
+	linked.Admin = true
+	require.NoError(s.T(), s.db.UpdateUser(&linked))
+
+	updated := model.UpdateUserExternal{Name: "nico", Admin: true}
+	applied, err := s.db.UpdateUserAdminIfNotOIDC(stale.ID, updated.Admin)
+	// The requested admin value equals the mapping result here, but the update
+	// must still be rejected because the permission is now provider-managed.
+	assert.NoError(s.T(), err)
+	assert.False(s.T(), applied, "the conditional update must not touch a bound user")
+
+	user, err := s.db.GetUserByID(2)
+	require.NoError(s.T(), err)
+	assert.True(s.T(), user.Admin)
+	assert.NotNil(s.T(), user.OIDCID)
+}
+
+func (s *UserSuite) Test_UpdateUserByID_OnlyWritesRequestedColumns() {
+	// A concurrent OIDC login may change fields that this request did not
+	// touch. The update must not write stale values of those fields back.
+	s.db.CreateUser(&model.User{ID: 1, Name: "admin", Admin: true})
+	s.db.CreateUser(&model.User{ID: 2, Name: "nico", Admin: false, Pass: []byte("old")})
+
+	// The request read the user, then a login binds it and grants admin.
+	oidcID := testOIDCID
+	bound := &model.User{ID: 2, Name: "nico", Admin: true, OIDCID: &oidcID, Pass: []byte("old")}
+	require.NoError(s.T(), s.db.UpdateUser(bound))
+
+	updated := &model.User{ID: 2, Name: "tom", Pass: []byte("old")}
+	require.NoError(s.T(), s.db.UpdateUserFields(updated, "name"))
+
+	user, err := s.db.GetUserByID(2)
+	require.NoError(s.T(), err)
+	assert.Equal(s.T(), "tom", user.Name)
+	assert.True(s.T(), user.Admin, "the concurrent admin change must survive")
 	if assert.NotNil(s.T(), user.OIDCID) {
 		assert.Equal(s.T(), oidcID, *user.OIDCID)
 	}
