@@ -284,6 +284,87 @@
         }
       }
     },
+    "/application/{id}/groups": {
+      "put": {
+        "security": [
+          {
+            "clientTokenAuthorizationHeader": []
+          },
+          {
+            "clientTokenHeader": []
+          },
+          {
+            "clientTokenQuery": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "description": "The request body contains the complete set of group ids the application\nshould belong to. Every group must be owned by the authenticated user;\nan unknown or foreign group id results in 404. An empty groupIds list\nremoves the application from all groups. Moving an application between\ngroups only changes the associations; its messages and token are untouched.",
+        "consumes": [
+          "application/json"
+        ],
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "application"
+        ],
+        "summary": "Replace the application's group associations.",
+        "operationId": "updateApplicationGroups",
+        "parameters": [
+          {
+            "type": "integer",
+            "format": "int64",
+            "description": "the application id",
+            "name": "id",
+            "in": "path",
+            "required": true
+          },
+          {
+            "description": "the new group association set",
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/SetApplicationGroupsParams"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ok",
+            "schema": {
+              "$ref": "#/definitions/Application"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
     "/application/{id}/image": {
       "post": {
         "security": [
@@ -1425,6 +1506,479 @@
         }
       }
     },
+    "/group": {
+      "get": {
+        "security": [
+          {
+            "clientTokenAuthorizationHeader": []
+          },
+          {
+            "clientTokenHeader": []
+          },
+          {
+            "clientTokenQuery": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "group"
+        ],
+        "summary": "Return all application groups.",
+        "operationId": "getGroups",
+        "responses": {
+          "200": {
+            "description": "Ok",
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/ApplicationGroup"
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      },
+      "post": {
+        "security": [
+          {
+            "clientTokenAuthorizationHeader": []
+          },
+          {
+            "clientTokenHeader": []
+          },
+          {
+            "clientTokenQuery": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "description": "Groups organize the applications of the authenticated user for message\nfiltering. Messages are not copied and application tokens are unchanged.",
+        "consumes": [
+          "application/json"
+        ],
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "group"
+        ],
+        "summary": "Create an application group.",
+        "operationId": "createGroup",
+        "parameters": [
+          {
+            "description": "the group to add",
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/ApplicationGroupParams"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ok",
+            "schema": {
+              "$ref": "#/definitions/ApplicationGroup"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
+    "/group/{id}": {
+      "get": {
+        "security": [
+          {
+            "clientTokenAuthorizationHeader": []
+          },
+          {
+            "clientTokenHeader": []
+          },
+          {
+            "clientTokenQuery": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "group"
+        ],
+        "summary": "Return an application group.",
+        "operationId": "getGroup",
+        "parameters": [
+          {
+            "type": "integer",
+            "format": "int64",
+            "description": "the group id",
+            "name": "id",
+            "in": "path",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ok",
+            "schema": {
+              "$ref": "#/definitions/ApplicationGroup"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      },
+      "put": {
+        "security": [
+          {
+            "clientTokenAuthorizationHeader": []
+          },
+          {
+            "clientTokenHeader": []
+          },
+          {
+            "clientTokenQuery": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "consumes": [
+          "application/json"
+        ],
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "group"
+        ],
+        "summary": "Update an application group name.",
+        "operationId": "updateGroup",
+        "parameters": [
+          {
+            "type": "integer",
+            "format": "int64",
+            "description": "the group id",
+            "name": "id",
+            "in": "path",
+            "required": true
+          },
+          {
+            "description": "the group update",
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/ApplicationGroupParams"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ok",
+            "schema": {
+              "$ref": "#/definitions/ApplicationGroup"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      },
+      "delete": {
+        "security": [
+          {
+            "clientTokenAuthorizationHeader": []
+          },
+          {
+            "clientTokenHeader": []
+          },
+          {
+            "clientTokenQuery": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "description": "Delete an application group. The group's applications and messages are not\ndeleted; only the group and its associations are removed.",
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "group"
+        ],
+        "operationId": "deleteGroup",
+        "parameters": [
+          {
+            "type": "integer",
+            "format": "int64",
+            "description": "the group id",
+            "name": "id",
+            "in": "path",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ok"
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
+    "/group/{id}/application/{appId}": {
+      "put": {
+        "security": [
+          {
+            "clientTokenAuthorizationHeader": []
+          },
+          {
+            "clientTokenHeader": []
+          },
+          {
+            "clientTokenQuery": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "description": "Associate an application with a group. The application must belong to the\nauthenticated user. The association is idempotent.",
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "group"
+        ],
+        "operationId": "addApplicationToGroup",
+        "parameters": [
+          {
+            "type": "integer",
+            "format": "int64",
+            "description": "the group id",
+            "name": "id",
+            "in": "path",
+            "required": true
+          },
+          {
+            "type": "integer",
+            "format": "int64",
+            "description": "the application id",
+            "name": "appId",
+            "in": "path",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ok",
+            "schema": {
+              "$ref": "#/definitions/ApplicationGroup"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      },
+      "delete": {
+        "security": [
+          {
+            "clientTokenAuthorizationHeader": []
+          },
+          {
+            "clientTokenHeader": []
+          },
+          {
+            "clientTokenQuery": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "description": "Remove the association between an application and a group. Neither the\napplication nor its messages are deleted.",
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "group"
+        ],
+        "operationId": "removeApplicationFromGroup",
+        "parameters": [
+          {
+            "type": "integer",
+            "format": "int64",
+            "description": "the group id",
+            "name": "id",
+            "in": "path",
+            "required": true
+          },
+          {
+            "type": "integer",
+            "format": "int64",
+            "description": "the application id",
+            "name": "appId",
+            "in": "path",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ok",
+            "schema": {
+              "$ref": "#/definitions/ApplicationGroup"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "produces": [
@@ -1467,6 +2021,7 @@
             "basicAuth": []
           }
         ],
+        "description": "When the optional `group` query parameter is given (repeatable, or a\ncomma separated list of group ids, alternatively `groupId`), only messages\nof applications associated with one of the given, authenticated-user owned\ngroups are returned. A group id that does not exist or belongs to another\nuser results in 404. Without the parameter the legacy behavior is unchanged\nand all messages of the user are returned. The paging `next` link preserves\nthe group filter.",
         "produces": [
           "application/json"
         ],
@@ -1492,6 +2047,23 @@
             "description": "return all messages with an ID less than this value",
             "name": "since",
             "in": "query"
+          },
+          {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "only return messages of applications associated with this group",
+            "name": "group",
+            "in": "query"
+          },
+          {
+            "type": "integer",
+            "format": "int64",
+            "description": "alias of group for a single group id",
+            "name": "groupId",
+            "in": "query"
           }
         ],
         "responses": {
@@ -1515,6 +2087,12 @@
           },
           "403": {
             "description": "Forbidden",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "Not Found",
             "schema": {
               "$ref": "#/definitions/Error"
             }
@@ -2568,6 +3146,20 @@
           "x-go-name": "Description",
           "example": "Backup server for the interwebs"
         },
+        "groupIds": {
+          "description": "The ids of the user-owned groups this application is associated with.\nGroups are a filtering layer; they do not duplicate messages or tokens.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "x-go-name": "GroupIDs",
+          "readOnly": true,
+          "example": [
+            1,
+            2
+          ]
+        },
         "id": {
           "description": "The application id.",
           "type": "integer",
@@ -2616,6 +3208,80 @@
           "x-go-name": "Token",
           "readOnly": true,
           "example": "AWH0wZ5r0Mbac.r"
+        }
+      },
+      "x-go-package": "github.com/gotify/server/v3/model"
+    },
+    "ApplicationGroup": {
+      "description": "An ApplicationGroup is a user-owned, named collection of applications.\nGroups are purely a filtering and organization layer: a message is stored\nexactly once by its originating application and keeps the application's\nownership and permissions. Associations between applications and groups\nare many-to-many, so the same application (and therefore its messages) can\nbelong to several overlapping groups.",
+      "type": "object",
+      "title": "ApplicationGroup Model",
+      "required": [
+        "id",
+        "name",
+        "createdAt"
+      ],
+      "properties": {
+        "appCount": {
+          "description": "The amount of applications associated with this group.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "AppCount",
+          "readOnly": true,
+          "example": 2
+        },
+        "appIds": {
+          "description": "The ids of the applications associated with this group.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "x-go-name": "AppIDs",
+          "readOnly": true,
+          "example": [
+            5,
+            7
+          ]
+        },
+        "createdAt": {
+          "description": "The date the group was created.",
+          "type": "string",
+          "format": "date-time",
+          "x-go-name": "CreatedAt",
+          "readOnly": true,
+          "example": "2019-01-01T00:00:00Z"
+        },
+        "id": {
+          "description": "The group id.",
+          "type": "integer",
+          "format": "int64",
+          "x-go-name": "ID",
+          "readOnly": true,
+          "example": 3
+        },
+        "name": {
+          "description": "The group name. Unique per user.",
+          "type": "string",
+          "x-go-name": "Name",
+          "example": "production"
+        }
+      },
+      "x-go-package": "github.com/gotify/server/v3/model"
+    },
+    "ApplicationGroupParams": {
+      "description": "Params allowed to create or update an ApplicationGroup.",
+      "type": "object",
+      "title": "ApplicationGroupParams Model",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "description": "The group name.",
+          "type": "string",
+          "x-go-name": "Name",
+          "example": "production"
         }
       },
       "x-go-package": "github.com/gotify/server/v3/model"
@@ -3396,6 +4062,27 @@
       "properties": {
         "regenerateToken": {
           "$ref": "#/definitions/RegenerateTokenResponse"
+        }
+      },
+      "x-go-package": "github.com/gotify/server/v3/model"
+    },
+    "SetApplicationGroupsParams": {
+      "description": "Replaces the complete set of groups an application is associated with.\nAn empty groupIds list removes the application from every group.",
+      "type": "object",
+      "title": "SetApplicationGroupsParams Model",
+      "properties": {
+        "groupIds": {
+          "description": "The ids of the groups the application should belong to. All groups\nmust be owned by the authenticated user. Duplicate ids are ignored.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "x-go-name": "GroupIDs",
+          "example": [
+            3,
+            4
+          ]
         }
       },
       "x-go-package": "github.com/gotify/server/v3/model"

@@ -108,6 +108,7 @@ func Create(db *database.GormDatabase, vInfo *model.VersionInfo, conf *config.Co
 		DB:       db,
 		ImageDir: conf.UploadedImagesDir,
 	}
+	groupHandler := api.GroupAPI{DB: db}
 	sessionHandler := api.SessionAPI{DB: db, NotifyDeleted: streamHandler.NotifyDeletedClient, SecureCookie: conf.Server.SecureCookie, LocalAuthEnabled: conf.LocalAuthEnabled}
 	userChangeNotifier := new(api.UserChangeNotifier)
 	userHandler := api.UserAPI{DB: db, PasswordStrength: conf.PassStrength, UserChangeNotifier: userChangeNotifier, Registration: conf.Registration}
@@ -224,12 +225,24 @@ func Create(db *database.GormDatabase, vInfo *model.VersionInfo, conf *config.Co
 			app.POST("/:id/image", applicationHandler.UploadApplicationImage)
 			app.DELETE("/:id/image", applicationHandler.RemoveApplicationImage)
 			app.PUT("/:id", applicationHandler.UpdateApplication)
+			app.PUT("/:id/groups", applicationHandler.UpdateApplicationGroups)
 
 			tokenMessage := app.Group("/:id/message")
 			{
 				tokenMessage.GET("", messageHandler.GetMessagesWithApplication)
 				tokenMessage.DELETE("", messageHandler.DeleteMessageWithApplication)
 			}
+		}
+
+		group := clientAuth.Group("/group")
+		{
+			group.GET("", groupHandler.GetGroups)
+			group.POST("", groupHandler.CreateGroup)
+			group.GET("/:id", groupHandler.GetGroup)
+			group.PUT("/:id", groupHandler.UpdateGroup)
+			group.DELETE("/:id", groupHandler.DeleteGroup)
+			group.PUT("/:id/application/:appId", groupHandler.AddApplicationToGroup)
+			group.DELETE("/:id/application/:appId", groupHandler.RemoveApplicationFromGroup)
 		}
 
 		client := clientAuth.Group("/client")

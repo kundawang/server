@@ -19,6 +19,8 @@ type MessageDatabase interface {
 	GetMessagesByApplicationSince(appID uint, limit int, since uint) ([]*model.Message, error)
 	GetApplicationByID(id uint) (*model.Application, error)
 	GetMessagesByUserSince(userID uint, limit int, since uint) ([]*model.Message, error)
+	GetMessagesByUserGroupSince(userID uint, groupIDs []uint, limit int, since uint) ([]*model.Message, error)
+	GetApplicationGroupByID(id uint) (*model.ApplicationGroup, error)
 	DeleteMessageByID(id uint) error
 	GetMessageByID(id uint) (*model.Message, error)
 	DeleteMessagesByUser(userID uint) error
@@ -49,6 +51,14 @@ type pagingParams struct {
 //
 // Return all messages.
 //
+// When the optional `group` query parameter is given (repeatable, or a
+// comma separated list of group ids, alternatively `groupId`), only messages
+// of applications associated with one of the given, authenticated-user owned
+// groups are returned. A group id that does not exist or belongs to another
+// user results in 404. Without the parameter the legacy behavior is unchanged
+// and all messages of the user are returned. The paging `next` link preserves
+// the group filter.
+//
 //	---
 //	produces: [application/json]
 //	security: [clientTokenAuthorizationHeader: [], clientTokenHeader: [], clientTokenQuery: [], basicAuth: []]
@@ -65,6 +75,20 @@ type pagingParams struct {
 //	  in: query
 //	  description: return all messages with an ID less than this value
 //	  minimum: 0
+//	  required: false
+//	  type: integer
+//	  format: int64
+//	- name: group
+//	  in: query
+//	  description: only return messages of applications associated with this group
+//	  required: false
+//	  type: array
+//	  items:
+//	    type: integer
+//	    format: int64
+//	- name: groupId
+//	  in: query
+//	  description: alias of group for a single group id
 //	  required: false
 //	  type: integer
 //	  format: int64
@@ -85,19 +109,124 @@ type pagingParams struct {
 //	    description: Forbidden
 //	    schema:
 //	        $ref: "#/definitions/Error"
+//	  404:
+//	    description: Not Found
+//	    schema:
+//	        $ref: "#/definitions/Error"
 func (a *MessageAPI) GetMessages(ctx *gin.Context) {
 	userID := auth.GetUserID(ctx)
 	withPaging(ctx, func(params *pagingParams) {
-		// the +1 is used to check if there are more messages and will be removed on buildWithPaging
-		messages, err := a.DB.GetMessagesByUserSince(userID, params.Limit+1, params.Since)
-		if success := successOrAbort(ctx, 500, err); !success {
+		groupIDs, hasGroupFilter, ok := parseGroupFilter(ctx)
+		if !ok {
 			return
 		}
-		ctx.JSON(200, buildWithPaging(ctx, params, messages))
+		var messages []*model.Message
+		var err error
+		var preserve url.Values
+		if hasGroupFilter {
+			for _, groupID := range groupIDs {
+				group, groupErr := a.DB.GetApplicationGroupByID(groupID)
+				if success := successOrAbort(ctx, 500, groupErr); !success {
+					return
+				}
+				if group == nil || group.UserID != userID {
+					// Never let a cross-user (or unknown) group id drive a query.
+					ctx.AbortWithError(404, errors.New("group does not exist"))
+					return
+				}
+			}
+			// the +1 is used to check if there are more messages and will be removed on buildWithPaging
+			messages, err = a.DB.GetMessagesByUserGroupSince(userID, groupIDs, params.Limit+1, params.Since)
+			if success := successOrAbort(ctx, 500, err); !success {
+				return
+			}
+			preserve = url.Values{}
+			for _, groupID := range groupIDs {
+				preserve.Add("group", strconv.FormatUint(uint64(groupID), 10))
+			}
+		} else {
+			// the +1 is used to check if there are more messages and will be removed on buildWithPaging
+			messages, err = a.DB.GetMessagesByUserSince(userID, params.Limit+1, params.Since)
+			if success := successOrAbort(ctx, 500, err); !success {
+				return
+			}
+		}
+		ctx.JSON(200, buildWithPaging(ctx, params, messages, preserve))
 	})
 }
 
-func buildWithPaging(ctx *gin.Context, paging *pagingParams, messages []*model.Message) *model.PagedMessages {
+// parseGroupFilter extracts group ids from the `group` (repeatable or comma
+// separated) and `groupId`/`groupID` query parameters. It returns the parsed
+// ids, whether a group filter was present, and false after aborting the
+// request with 400 for a malformed id.
+func parseGroupFilter(ctx *gin.Context) ([]uint, bool, bool) {
+	var groupIDs []uint
+	seen := make(map[uint]struct{})
+	add := func(raw string) bool {
+		for _, part := range strings.Split(raw, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			id, err := strconv.ParseUint(part, 10, 64)
+			if err != nil || id == 0 {
+				ctx.AbortWithError(400, errors.New("invalid group id"))
+				return false
+			}
+			gid := uint(id)
+			if _, ok := seen[gid]; ok {
+				continue
+			}
+			seen[gid] = struct{}{}
+			groupIDs = append(groupIDs, gid)
+		}
+		return true
+	}
+
+	present := false
+	if raw := ctx.Query("groupId"); raw != "" {
+		present = true
+		if !add(raw) {
+			return nil, false, false
+		}
+	}
+	if raw := ctx.Query("groupID"); raw != "" {
+		present = true
+		if !add(raw) {
+			return nil, false, false
+		}
+	}
+	for _, key := range []string{"groups", "groupIds"} {
+		for _, raw := range ctx.QueryArray(key) {
+			if raw == "" {
+				continue
+			}
+			present = true
+			if !add(raw) {
+				return nil, false, false
+			}
+		}
+	}
+	for _, raw := range ctx.QueryArray("group") {
+		if raw == "" {
+			continue
+		}
+		present = true
+		if !add(raw) {
+			return nil, false, false
+		}
+	}
+	if !present {
+		return nil, false, true
+	}
+	if len(groupIDs) == 0 {
+		ctx.AbortWithError(400, errors.New("invalid group id"))
+		return nil, false, false
+	}
+	return groupIDs, true, true
+}
+
+func buildWithPaging(ctx *gin.Context, paging *pagingParams, messages []*model.Message, preserve url.Values) *model.PagedMessages {
 	next := ""
 	since := uint(0)
 	useMessages := messages
@@ -107,6 +236,11 @@ func buildWithPaging(ctx *gin.Context, paging *pagingParams, messages []*model.M
 		query := url.Values{}
 		query.Add("limit", strconv.Itoa(paging.Limit))
 		query.Add("since", strconv.FormatUint(uint64(since), 10))
+		for key, values := range preserve {
+			for _, value := range values {
+				query.Add(key, value)
+			}
+		}
 		next = ctx.Request.URL.Path + "?" + query.Encode()
 	}
 	return &model.PagedMessages{
@@ -186,7 +320,7 @@ func (a *MessageAPI) GetMessagesWithApplication(ctx *gin.Context) {
 				if success := successOrAbort(ctx, 500, err); !success {
 					return
 				}
-				ctx.JSON(200, buildWithPaging(ctx, params, messages))
+				ctx.JSON(200, buildWithPaging(ctx, params, messages, nil))
 			} else {
 				ctx.AbortWithError(404, errors.New("application does not exist"))
 			}

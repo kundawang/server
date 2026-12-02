@@ -26,6 +26,9 @@ type ApplicationDatabase interface {
 	GetApplicationsByUser(userID uint) ([]*model.Application, error)
 	DeleteApplicationByID(id uint) error
 	UpdateApplication(application *model.Application) error
+	SetApplicationGroups(applicationID uint, groupIDs []uint) error
+	GetApplicationGroupByID(id uint) (*model.ApplicationGroup, error)
+	GetGroupIDsByApplications(applicationIDs []uint) (map[uint][]uint, error)
 }
 
 // The ApplicationAPI provides handlers for managing applications.
@@ -149,7 +152,16 @@ func (a *ApplicationAPI) GetApplications(ctx *gin.Context) {
 	if success := successOrAbort(ctx, 500, err); !success {
 		return
 	}
+	appIDs := make([]uint, 0, len(apps))
 	for _, app := range apps {
+		appIDs = append(appIDs, app.ID)
+	}
+	groupIDsByApp, err := a.DB.GetGroupIDsByApplications(appIDs)
+	if success := successOrAbort(ctx, 500, err); !success {
+		return
+	}
+	for _, app := range apps {
+		app.GroupIDs = groupIDsByApp[app.ID]
 		sanitizeApplication(app)
 	}
 	ctx.JSON(200, apps)
@@ -286,6 +298,95 @@ func (a *ApplicationAPI) UpdateApplication(ctx *gin.Context) {
 		} else {
 			ctx.AbortWithError(404, fmt.Errorf("app with id %d doesn't exists", id))
 		}
+	})
+}
+
+// UpdateApplicationGroups replaces the groups an application is associated with.
+// swagger:operation PUT /application/{id}/groups application updateApplicationGroups
+//
+// Replace the application's group associations.
+//
+// The request body contains the complete set of group ids the application
+// should belong to. Every group must be owned by the authenticated user;
+// an unknown or foreign group id results in 404. An empty groupIds list
+// removes the application from all groups. Moving an application between
+// groups only changes the associations; its messages and token are untouched.
+//
+//	---
+//	consumes: [application/json]
+//	produces: [application/json]
+//	security: [clientTokenAuthorizationHeader: [], clientTokenHeader: [], clientTokenQuery: [], basicAuth: []]
+//	parameters:
+//	- name: id
+//	  in: path
+//	  description: the application id
+//	  required: true
+//	  type: integer
+//	  format: int64
+//	- name: body
+//	  in: body
+//	  description: the new group association set
+//	  required: true
+//	  schema:
+//	    $ref: "#/definitions/SetApplicationGroupsParams"
+//	responses:
+//	  200:
+//	    description: Ok
+//	    schema:
+//	        $ref: "#/definitions/Application"
+//	  400:
+//	    description: Bad Request
+//	    schema:
+//	        $ref: "#/definitions/Error"
+//	  401:
+//	    description: Unauthorized
+//	    schema:
+//	        $ref: "#/definitions/Error"
+//	  403:
+//	    description: Forbidden
+//	    schema:
+//	        $ref: "#/definitions/Error"
+//	  404:
+//	    description: Not Found
+//	    schema:
+//	        $ref: "#/definitions/Error"
+func (a *ApplicationAPI) UpdateApplicationGroups(ctx *gin.Context) {
+	withID(ctx, "id", func(id uint) {
+		app, err := a.DB.GetApplicationByID(id)
+		if success := successOrAbort(ctx, 500, err); !success {
+			return
+		}
+		if app == nil || app.UserID != auth.GetUserID(ctx) {
+			ctx.AbortWithError(404, fmt.Errorf("app with id %d doesn't exists", id))
+			return
+		}
+		params := model.SetApplicationGroupsParams{}
+		if err := ctx.Bind(&params); err != nil {
+			return
+		}
+		userID := auth.GetUserID(ctx)
+		uniqueGroupIDs := make([]uint, 0, len(params.GroupIDs))
+		seen := make(map[uint]struct{}, len(params.GroupIDs))
+		for _, groupID := range params.GroupIDs {
+			if _, ok := seen[groupID]; ok {
+				continue
+			}
+			seen[groupID] = struct{}{}
+			group, err := a.DB.GetApplicationGroupByID(groupID)
+			if success := successOrAbort(ctx, 500, err); !success {
+				return
+			}
+			if group == nil || group.UserID != userID {
+				ctx.AbortWithError(404, fmt.Errorf("group with id %d doesn't exists", groupID))
+				return
+			}
+			uniqueGroupIDs = append(uniqueGroupIDs, groupID)
+		}
+		if success := successOrAbort(ctx, 500, a.DB.SetApplicationGroups(id, uniqueGroupIDs)); !success {
+			return
+		}
+		app.GroupIDs = uniqueGroupIDs
+		ctx.JSON(200, sanitizeApplication(app))
 	})
 }
 

@@ -59,6 +59,12 @@ type Application struct {
 	// read only: true
 	// example: 2019-01-01T00:00:00Z
 	LastUsed *time.Time `json:"lastUsed"`
+	// The ids of the user-owned groups this application is associated with.
+	// Groups are a filtering layer; they do not duplicate messages or tokens.
+	//
+	// read only: true
+	// example: [1, 2]
+	GroupIDs []uint `gorm:"-" json:"groupIds,omitempty"`
 	// The sort key of this application. Uses fractional indexing.
 	//
 	// required: true
