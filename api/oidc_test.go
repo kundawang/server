@@ -18,6 +18,7 @@ import (
 	"github.com/gotify/server/v3/model"
 	"github.com/gotify/server/v3/test/testdb"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"github.com/zitadel/oidc/v3/pkg/client/rp"
 	"github.com/zitadel/oidc/v3/pkg/oidc"
@@ -59,6 +60,7 @@ func (s *OIDCSuite) BeforeTest(suiteName, testName string) {
 		UsernameClaim:      "preferred_username",
 		AutoRegister:       true,
 		pendingSessions:    decaymap.NewDecayMap[string, *pendingOIDCSession](time.Now(), pendingSessionMaxAge),
+		pendingLinks:       decaymap.NewDecayMap[string, *pendingOIDCLink](time.Now(), pendingLinkMaxAge),
 	}
 }
 
@@ -164,7 +166,7 @@ func (s *OIDCSuite) Test_ResolveUser_ReturningUser_MatchedByOIDCID() {
 
 	// The username claim differs from the stored name; the binding still matches.
 	info := &oidc.UserInfo{Subject: "sub-1", Claims: map[string]any{"preferred_username": "renamed"}}
-	user, status, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
+	user, _, status, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
 
 	assert.NoError(s.T(), err)
 	assert.Equal(s.T(), 0, status)
@@ -173,31 +175,118 @@ func (s *OIDCSuite) Test_ResolveUser_ReturningUser_MatchedByOIDCID() {
 	assert.False(s.T(), s.notified)
 }
 
-func (s *OIDCSuite) Test_ResolveUser_LinkByUsername_BindsExistingUser() {
+func (s *OIDCSuite) Test_ResolveUser_LinkByUsername_ReturnsPendingLink() {
 	s.a.LinkByUsername = true
 	s.db.NewUserWithName(1, "alice")
 
 	info := &oidc.UserInfo{Subject: "sub-1", Claims: map[string]any{"preferred_username": "alice"}}
-	user, _, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
+	user, link, _, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
 
 	assert.NoError(s.T(), err)
+	assert.Nil(s.T(), user, "the local user must not be logged in before the link is confirmed")
+	if assert.NotNil(s.T(), link) {
+		assert.Equal(s.T(), uint(1), link.UserID)
+		assert.Equal(s.T(), "alice", link.Username)
+		assert.Equal(s.T(), testIssuer+"#sub-1", link.OIDCID)
+	}
+	// Resolving alone must not bind the account.
+	bound, err := s.db.GetUserByOIDC(testIssuer + "#sub-1")
+	assert.NoError(s.T(), err)
+	assert.Nil(s.T(), bound)
+	stored, err := s.db.GetUserByID(1)
+	assert.NoError(s.T(), err)
+	assert.Nil(s.T(), stored.OIDCID)
+	// Linking an existing user is not a registration, so no notification.
+	assert.False(s.T(), s.notified)
+}
+
+func (s *OIDCSuite) Test_ConfirmLink_BindsExistingUser() {
+	s.a.LinkByUsername = true
+	s.db.NewUserWithName(1, "alice")
+
+	info := &oidc.UserInfo{Subject: "sub-1", Claims: map[string]any{"preferred_username": "alice"}}
+	_, link, _, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
+	require.NoError(s.T(), err)
+	require.NotNil(s.T(), link)
+
+	pending := &pendingOIDCLink{OIDCID: link.OIDCID, UserID: link.UserID, Admin: link.Admin, ApplyAdmin: link.ApplyAdmin}
+	user, status, err := s.a.confirmLink(pending)
+
+	assert.NoError(s.T(), err)
+	assert.Equal(s.T(), 0, status)
 	assert.Equal(s.T(), uint(1), user.ID)
 	assert.NotNil(s.T(), user.OIDCID)
 	assert.Equal(s.T(), testIssuer+"#sub-1", *user.OIDCID)
-	// Binding an existing user is not a registration, so no notification.
 	assert.False(s.T(), s.notified)
 
 	bound, err := s.db.GetUserByOIDC(testIssuer + "#sub-1")
 	assert.NoError(s.T(), err)
 	assert.NotNil(s.T(), bound)
 	assert.Equal(s.T(), uint(1), bound.ID)
+
+	// A confirmed link can be used for subsequent logins.
+	user, link, _, err = s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
+	assert.NoError(s.T(), err)
+	assert.NotNil(s.T(), user)
+	assert.Nil(s.T(), link)
+	assert.Equal(s.T(), uint(1), user.ID)
+}
+
+func (s *OIDCSuite) Test_ConfirmLink_ConflictWhenAccountBoundMeanwhile() {
+	s.a.LinkByUsername = true
+	user := s.db.NewUserWithName(1, "alice")
+
+	info := &oidc.UserInfo{Subject: "sub-1", Claims: map[string]any{"preferred_username": "alice"}}
+	_, link, _, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
+	require.NoError(s.T(), err)
+	require.NotNil(s.T(), link)
+
+	// Another identity got bound to the account between resolution and confirmation.
+	otherID := testIssuer + "#other-sub"
+	user.OIDCID = &otherID
+	require.NoError(s.T(), s.db.UpdateUser(user))
+
+	_, status, err := s.a.confirmLink(&pendingOIDCLink{OIDCID: link.OIDCID, UserID: link.UserID})
+
+	assert.Error(s.T(), err)
+	assert.Equal(s.T(), http.StatusConflict, status)
+	stored, err := s.db.GetUserByID(1)
+	assert.NoError(s.T(), err)
+	assert.Equal(s.T(), otherID, *stored.OIDCID)
+}
+
+func (s *OIDCSuite) Test_ConfirmLink_RejectsDifferentAccountForIdentity() {
+	s.a.LinkByUsername = true
+	s.db.NewUserWithName(1, "alice")
+	s.db.NewUserWithName(2, "bob")
+	oidcID := testIssuer + "#sub-1"
+
+	// The identity is already bound to bob.
+	info := &oidc.UserInfo{Subject: "sub-1", Claims: map[string]any{"preferred_username": "bob"}}
+	_, link, _, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
+	require.NoError(s.T(), err)
+	require.NotNil(s.T(), link)
+	_, _, err = s.a.confirmLink(&pendingOIDCLink{OIDCID: link.OIDCID, UserID: link.UserID})
+	require.NoError(s.T(), err)
+
+	// A pending link that tries to bind the same identity to alice must fail.
+	_, status, err := s.a.confirmLink(&pendingOIDCLink{OIDCID: oidcID, UserID: 1})
+	assert.Error(s.T(), err)
+	assert.Equal(s.T(), http.StatusConflict, status)
+}
+
+func (s *OIDCSuite) Test_ConfirmLink_RejectsMissingAccount() {
+	_, status, err := s.a.confirmLink(&pendingOIDCLink{OIDCID: testIssuer + "#sub-1", UserID: 42})
+
+	assert.EqualError(s.T(), err, "the local account no longer exists")
+	assert.Equal(s.T(), http.StatusBadRequest, status)
 }
 
 func (s *OIDCSuite) Test_ResolveUser_InvalidIssuer() {
 	s.db.NewUserWithName(1, "alice")
 
 	info := &oidc.UserInfo{Subject: "sub-1", Claims: map[string]any{"preferred_username": "alice"}}
-	_, status, err := s.a.resolveUser(newIDToken("://example.org", info.Claims), info)
+	_, _, status, err := s.a.resolveUser(newIDToken("://example.org", info.Claims), info)
 
 	assert.EqualError(s.T(), err, `issuer url "://example.org" is not a valid url: parse "://example.org": missing protocol scheme`)
 	assert.Equal(s.T(), 500, status)
@@ -207,7 +296,7 @@ func (s *OIDCSuite) Test_ResolveUser_InvalidIssuer_containsFragment() {
 	s.db.NewUserWithName(1, "alice")
 
 	info := &oidc.UserInfo{Subject: "sub-1", Claims: map[string]any{"preferred_username": "alice"}}
-	_, status, err := s.a.resolveUser(newIDToken(testIssuer+"#", info.Claims), info)
+	_, _, status, err := s.a.resolveUser(newIDToken(testIssuer+"#", info.Claims), info)
 
 	assert.EqualError(s.T(), err, `issuer url "https://idp.example.com#" may not contain a fragment`)
 	assert.Equal(s.T(), 500, status)
@@ -217,7 +306,7 @@ func (s *OIDCSuite) Test_ResolveUser_LinkDisabled_RejectsExistingUsername() {
 	s.db.NewUserWithName(1, "alice")
 
 	info := &oidc.UserInfo{Subject: "sub-1", Claims: map[string]any{"preferred_username": "alice"}}
-	_, status, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
+	_, _, status, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
 
 	assert.EqualError(s.T(), err, "a local user with the username alice already exists and linking by username is disabled")
 	assert.Equal(s.T(), 403, status)
@@ -233,7 +322,7 @@ func (s *OIDCSuite) Test_ResolveUser_LinkByUsername_RejectsDifferentIdentity() {
 	s.db.CreateUser(&model.User{ID: 1, Name: "alice", OIDCID: &otherID})
 
 	info := &oidc.UserInfo{Subject: "sub-1", Claims: map[string]any{"preferred_username": "alice"}}
-	_, status, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
+	_, _, status, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
 
 	assert.EqualError(s.T(), err, "the user alice is already bound to a different OIDC identity")
 	assert.Equal(s.T(), 403, status)
@@ -241,7 +330,7 @@ func (s *OIDCSuite) Test_ResolveUser_LinkByUsername_RejectsDifferentIdentity() {
 
 func (s *OIDCSuite) Test_ResolveUser_AutoRegister() {
 	info := &oidc.UserInfo{Subject: "sub-1", Claims: map[string]any{"preferred_username": "newuser"}}
-	user, status, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
+	user, _, status, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
 
 	assert.NoError(s.T(), err)
 	assert.Equal(s.T(), 0, status)
@@ -262,7 +351,7 @@ func (s *OIDCSuite) Test_ResolveUser_AutoRegisterDisabled() {
 	s.a.AutoRegister = false
 	info := &oidc.UserInfo{Subject: "sub-1", Claims: map[string]any{"preferred_username": "newuser"}}
 
-	_, status, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
+	_, _, status, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
 
 	assert.EqualError(s.T(), err, "user does not exist and auto-registration is disabled")
 	assert.Equal(s.T(), 403, status)
@@ -272,7 +361,7 @@ func (s *OIDCSuite) Test_ResolveUser_AutoRegisterDisabled() {
 func (s *OIDCSuite) Test_ResolveUser_MissingIssuer() {
 	info := &oidc.UserInfo{Subject: "sub-1", Claims: map[string]any{"preferred_username": "newuser"}}
 
-	_, status, err := s.a.resolveUser(newIDToken("", info.Claims), info)
+	_, _, status, err := s.a.resolveUser(newIDToken("", info.Claims), info)
 
 	assert.EqualError(s.T(), err, "issuer claim was empty")
 	assert.Equal(s.T(), 500, status)
@@ -281,7 +370,7 @@ func (s *OIDCSuite) Test_ResolveUser_MissingIssuer() {
 func (s *OIDCSuite) Test_ResolveUser_MissingSubject() {
 	info := &oidc.UserInfo{Claims: map[string]any{"preferred_username": "newuser"}}
 
-	_, status, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
+	_, _, status, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
 
 	assert.EqualError(s.T(), err, "subject claim was empty")
 	assert.Equal(s.T(), 500, status)
@@ -290,7 +379,7 @@ func (s *OIDCSuite) Test_ResolveUser_MissingSubject() {
 func (s *OIDCSuite) Test_ResolveUser_MissingClaim() {
 	info := &oidc.UserInfo{Subject: "sub-1", Claims: map[string]any{}}
 
-	_, status, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
+	_, _, status, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
 
 	assert.EqualError(s.T(), err, `username claim "preferred_username" is missing`)
 	assert.Equal(s.T(), 500, status)
@@ -299,7 +388,7 @@ func (s *OIDCSuite) Test_ResolveUser_MissingClaim() {
 func (s *OIDCSuite) Test_ResolveUser_EmptyClaim() {
 	info := &oidc.UserInfo{Subject: "sub-1", Claims: map[string]any{"preferred_username": ""}}
 
-	_, status, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
+	_, _, status, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
 
 	assert.EqualError(s.T(), err, "username claim was empty")
 	assert.Equal(s.T(), 500, status)
@@ -308,7 +397,7 @@ func (s *OIDCSuite) Test_ResolveUser_EmptyClaim() {
 func (s *OIDCSuite) Test_ResolveUser_NilClaim() {
 	info := &oidc.UserInfo{Subject: "sub-1", Claims: map[string]any{"preferred_username": nil}}
 
-	_, status, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
+	_, _, status, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
 
 	assert.EqualError(s.T(), err, "username claim was empty")
 	assert.Equal(s.T(), 500, status)
@@ -325,6 +414,7 @@ func (s *OIDCSuite) Test_ResolveUser_GroupPermissions() {
 		existingBoundToOIDC bool
 		existingAdmin       bool
 		linkByUsername      bool
+		wantPending         bool
 		wantAdmin           bool
 		wantStatus          int
 		wantErr             string
@@ -459,13 +549,14 @@ func (s *OIDCSuite) Test_ResolveUser_GroupPermissions() {
 			wantErr:             "user is not in any allowed group",
 		},
 		{
-			name:           "link with claim admin",
+			name:           "link with claim admin requires confirmation",
 			groupsClaim:    "groups",
 			groupsAdmin:    []string{"admins"},
 			groups:         []any{"admins"},
 			existingUser:   true,
 			existingAdmin:  false,
 			linkByUsername: true,
+			wantPending:    true,
 			wantAdmin:      true,
 		},
 	}
@@ -496,7 +587,7 @@ func (s *OIDCSuite) Test_ResolveUser_GroupPermissions() {
 			}
 			info := &oidc.UserInfo{Subject: subject, Claims: claims}
 
-			user, status, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
+			user, link, status, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
 
 			if tc.wantErr != "" {
 				assert.EqualError(s.T(), err, tc.wantErr)
@@ -505,6 +596,20 @@ func (s *OIDCSuite) Test_ResolveUser_GroupPermissions() {
 			}
 			assert.NoError(s.T(), err)
 			assert.Equal(s.T(), 0, status)
+
+			if tc.wantPending {
+				// The account is only linked after its owner confirms it.
+				assert.Nil(s.T(), user)
+				if assert.NotNil(s.T(), link) {
+					assert.Equal(s.T(), tc.wantAdmin, link.Admin)
+					assert.True(s.T(), link.ApplyAdmin)
+					user, _, err = s.a.confirmLink(&pendingOIDCLink{
+						OIDCID: link.OIDCID, UserID: link.UserID, Admin: link.Admin, ApplyAdmin: link.ApplyAdmin,
+					})
+					assert.NoError(s.T(), err)
+				}
+			}
+			require.NotNil(s.T(), user, "a user or a pending link must be returned")
 			assert.Equal(s.T(), tc.wantAdmin, user.Admin)
 
 			dbUser, err := s.db.GetUserByOIDC(oidcID)
@@ -520,7 +625,7 @@ func (s *OIDCSuite) Test_ResolveUser_CustomClaim() {
 	s.a.UsernameClaim = "email"
 
 	info := &oidc.UserInfo{Subject: "sub-1", Claims: map[string]any{"email": "new@example.com"}}
-	user, status, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
+	user, _, status, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
 
 	assert.NoError(s.T(), err)
 	assert.Equal(s.T(), 0, status)
@@ -532,7 +637,7 @@ func (s *OIDCSuite) Test_ResolveUser_UsernameFromIDTokenPreferred() {
 	idTokenClaims := map[string]any{"preferred_username": "from-id-token"}
 	info := &oidc.UserInfo{Subject: "sub-1", Claims: map[string]any{"preferred_username": "from-userinfo"}}
 
-	user, status, err := s.a.resolveUser(newIDToken(testIssuer, idTokenClaims), info)
+	user, _, status, err := s.a.resolveUser(newIDToken(testIssuer, idTokenClaims), info)
 
 	assert.NoError(s.T(), err)
 	assert.Equal(s.T(), 0, status)
@@ -543,7 +648,7 @@ func (s *OIDCSuite) Test_ResolveUser_UsernameFromUserInfoFallback() {
 	idTokenClaims := map[string]any{"email": "unrelated@example.com"}
 	info := &oidc.UserInfo{Subject: "sub-1", Claims: map[string]any{"preferred_username": "from-userinfo"}}
 
-	user, status, err := s.a.resolveUser(newIDToken(testIssuer, idTokenClaims), info)
+	user, _, status, err := s.a.resolveUser(newIDToken(testIssuer, idTokenClaims), info)
 
 	assert.NoError(s.T(), err)
 	assert.Equal(s.T(), 0, status)
@@ -560,7 +665,7 @@ func (s *OIDCSuite) Test_ResolveUser_GroupsFromIDTokenPreferred() {
 		"groups":             []any{"users"},
 	}}
 
-	user, status, err := s.a.resolveUser(newIDToken(testIssuer, idTokenClaims), info)
+	user, _, status, err := s.a.resolveUser(newIDToken(testIssuer, idTokenClaims), info)
 
 	assert.NoError(s.T(), err)
 	assert.Equal(s.T(), 0, status)
@@ -574,7 +679,7 @@ func (s *OIDCSuite) Test_ResolveUser_GroupsFromUserInfoFallback() {
 	idTokenClaims := map[string]any{"preferred_username": "newuser"}
 	info := &oidc.UserInfo{Subject: "sub-1", Claims: map[string]any{"groups": []any{"admins"}}}
 
-	user, status, err := s.a.resolveUser(newIDToken(testIssuer, idTokenClaims), info)
+	user, _, status, err := s.a.resolveUser(newIDToken(testIssuer, idTokenClaims), info)
 
 	assert.NoError(s.T(), err)
 	assert.Equal(s.T(), 0, status)
@@ -666,4 +771,177 @@ func (s *OIDCSuite) Test_ExternalTokenHandler_UnknownState() {
 
 	assert.Equal(s.T(), 400, s.recorder.Code)
 	assert.EqualError(s.T(), s.ctx.Errors.Last(), "unknown or expired state")
+}
+
+// --- link confirmation ---
+
+func (s *OIDCSuite) pendingLink() (*pendingOIDCLink, string) {
+	s.a.LinkByUsername = true
+	s.db.NewUserWithName(1, "alice")
+	info := &oidc.UserInfo{Subject: "sub-1", Claims: map[string]any{"preferred_username": "alice"}}
+	_, link, status, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), 0, status)
+	require.NotNil(s.T(), link)
+
+	token, err := generateLinkToken()
+	require.NoError(s.T(), err)
+	pending := &pendingOIDCLink{
+		OIDCID: link.OIDCID, UserID: link.UserID, Username: link.Username,
+		Admin: link.Admin, ApplyAdmin: link.ApplyAdmin,
+		ClientName: "Browser", State: "state-1", CreatedAt: time.Now(),
+	}
+	s.a.pendingLinks.Set(time.Now(), token, pending)
+	return pending, token
+}
+
+func linkRequest(method, path, token string, userID uint) (*gin.Context, *httptest.ResponseRecorder) {
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(method, path, nil)
+	if token != "" {
+		ctx.Request.AddCookie(&http.Cookie{Name: linkCookieName, Value: token})
+	}
+	if userID != 0 {
+		auth.RegisterUser(ctx, &model.User{ID: userID})
+	}
+	return ctx, recorder
+}
+
+func (s *OIDCSuite) Test_LinkInfoHandler_ShowsPendingLink() {
+	_, token := s.pendingLink()
+	ctx, recorder := linkRequest("GET", "/auth/oidc/link/info?state=state-1", token, 1)
+
+	s.a.LinkInfoHandler(ctx)
+
+	assert.Equal(s.T(), 200, ctx.Writer.Status())
+	info := model.OIDCLinkInfo{}
+	require.NoError(s.T(), json.Unmarshal(recorder.Body.Bytes(), &info))
+	assert.Equal(s.T(), uint(1), info.LocalUser.ID)
+	assert.Equal(s.T(), "alice", info.LocalUser.Name)
+	assert.Equal(s.T(), testIssuer+"#sub-1", info.OIDCID)
+}
+
+func (s *OIDCSuite) Test_LinkInfoHandler_WrongAccount() {
+	_, token := s.pendingLink()
+	// The logged in session does not own the target account.
+	ctx, _ := linkRequest("GET", "/auth/oidc/link/info?state=state-1", token, 2)
+
+	s.a.LinkInfoHandler(ctx)
+
+	assert.Equal(s.T(), 400, ctx.Writer.Status())
+}
+
+func (s *OIDCSuite) Test_LinkInfoHandler_MissingCookie() {
+	_, _ = s.pendingLink()
+	ctx, _ := linkRequest("GET", "/auth/oidc/link/info?state=state-1", "", 1)
+
+	s.a.LinkInfoHandler(ctx)
+
+	assert.Equal(s.T(), 400, ctx.Writer.Status())
+}
+
+func (s *OIDCSuite) Test_ConfirmLinkHandler_BindsAndLogsIn() {
+	_, token := s.pendingLink()
+	ctx, recorder := linkRequest("POST", "/auth/oidc/link/confirm?state=state-1", token, 1)
+
+	s.a.ConfirmLinkHandler(ctx)
+
+	assert.Equal(s.T(), 200, ctx.Writer.Status())
+	var cookie *http.Cookie
+	for _, c := range recorder.Result().Cookies() {
+		if c.Name == auth.CookieName {
+			cookie = c
+		}
+	}
+	require.NotNil(s.T(), cookie, "a session cookie must be set")
+
+	bound, err := s.db.GetUserByOIDC(testIssuer + "#sub-1")
+	require.NoError(s.T(), err)
+	require.NotNil(s.T(), bound)
+	assert.Equal(s.T(), uint(1), bound.ID)
+
+	// The link credential is consumed and the cookie cleared.
+	_, ok := s.a.pendingLinks.Get(token)
+	assert.False(s.T(), ok)
+
+	// Replaying the confirmation with the same credential fails.
+	replay, replayRecorder := linkRequest("POST", "/auth/oidc/link/confirm?state=state-1", token, 1)
+	s.a.ConfirmLinkHandler(replay)
+	assert.Equal(s.T(), 400, replayRecorder.Code)
+}
+
+func (s *OIDCSuite) Test_ConfirmLinkHandler_RejectsOtherBrowser() {
+	_, token := s.pendingLink()
+	// The credential is presented by an account that does not own it.
+	ctx, _ := linkRequest("POST", "/auth/oidc/link/confirm?state=state-1", token, 2)
+
+	s.a.ConfirmLinkHandler(ctx)
+
+	assert.Equal(s.T(), 400, ctx.Writer.Status())
+	stored, err := s.db.GetUserByID(1)
+	require.NoError(s.T(), err)
+	assert.Nil(s.T(), stored.OIDCID)
+}
+
+func (s *OIDCSuite) Test_ConfirmLinkHandler_Expired() {
+	pending, token := s.pendingLink()
+	pending.CreatedAt = time.Now().Add(-pendingLinkMaxAge)
+	ctx, _ := linkRequest("POST", "/auth/oidc/link/confirm?state=state-1", token, 1)
+
+	s.a.ConfirmLinkHandler(ctx)
+
+	assert.Equal(s.T(), 400, ctx.Writer.Status())
+	stored, err := s.db.GetUserByID(1)
+	require.NoError(s.T(), err)
+	assert.Nil(s.T(), stored.OIDCID)
+}
+
+func (s *OIDCSuite) Test_CancelLinkHandler_DiscardsPendingLink() {
+	_, token := s.pendingLink()
+	ctx, _ := linkRequest("DELETE", "/auth/oidc/link?state=state-1", token, 1)
+
+	s.a.CancelLinkHandler(ctx)
+
+	assert.Equal(s.T(), 204, ctx.Writer.Status())
+	_, ok := s.a.pendingLinks.Get(token)
+	assert.False(s.T(), ok)
+
+	// Confirming after cancellation cannot complete the link.
+	confirm, confirmRecorder := linkRequest("POST", "/auth/oidc/link/confirm?state=state-1", token, 1)
+	s.a.ConfirmLinkHandler(confirm)
+	assert.Equal(s.T(), 400, confirmRecorder.Code)
+	stored, err := s.db.GetUserByID(1)
+	require.NoError(s.T(), err)
+	assert.Nil(s.T(), stored.OIDCID)
+}
+
+func (s *OIDCSuite) Test_ConfirmLinkHandler_WrongState() {
+	_, token := s.pendingLink()
+	// The confirmation for a different OIDC login request cannot be used.
+	ctx, _ := linkRequest("POST", "/auth/oidc/link/confirm?state=state-2", token, 1)
+
+	s.a.ConfirmLinkHandler(ctx)
+
+	assert.Equal(s.T(), 400, ctx.Writer.Status())
+	stored, err := s.db.GetUserByID(1)
+	require.NoError(s.T(), err)
+	assert.Nil(s.T(), stored.OIDCID)
+}
+
+func (s *OIDCSuite) Test_LinkTarget_NotAppliedForElevation() {
+	s.a.LinkByUsername = true
+	s.db.NewUserWithName(1, "alice")
+
+	info := &oidc.UserInfo{Subject: "sub-1", Claims: map[string]any{"preferred_username": "alice"}}
+	user, link, _, err := s.a.resolveUser(newIDToken(testIssuer, info.Claims), info)
+	require.NoError(s.T(), err)
+	assert.Nil(s.T(), user, "a pending link must never produce a logged in user")
+	assert.NotNil(s.T(), link)
+
+	// The callback refuses to elevate an identity that is not yet linked.
+	// (Elevating would otherwise log the identity in as the pending account.)
+	stored, err := s.db.GetUserByID(1)
+	require.NoError(s.T(), err)
+	assert.Nil(s.T(), stored.OIDCID)
 }

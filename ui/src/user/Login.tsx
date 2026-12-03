@@ -26,14 +26,18 @@ const Login = observer(() => {
         oidcEnabled &&
         config.get('oidcAutoRedirect') &&
         searchParams.get('redirect') !== 'false' &&
+        !searchParams.get('next') &&
         !currentUser.connectionErrorMessage;
     const oidcLoginUrl =
         config.get('url') +
         'auth/oidc/login?name=' +
         encodeURIComponent(currentUser.createClientName());
+    const next = searchParams.get('next') ?? '/';
     React.useEffect(() => {
+        // The target is captured once; the redirection must not re-run when the
+        // store's user data changes.
         if (currentUser.loggedIn) {
-            navigate('/');
+            navigate(next, {replace: true});
             return;
         }
         if (!currentUser.authenticating && oidcAutoRedirect) {

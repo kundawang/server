@@ -74,6 +74,11 @@ export interface ICurrentUser extends IUser {
     elevatedUntil?: string;
 }
 
+export interface IOIDCLinkInfo {
+    localUser: IUser;
+    oidcId: string;
+}
+
 export interface IVersion {
     version: string;
     commit: string;

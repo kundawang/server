@@ -72,16 +72,55 @@ func NewOIDC(conf *config.Configuration, db *database.GormDatabase, userChangeNo
 		LinkByUsername:     conf.OIDC.LinkByUsername,
 		Prompt:             conf.OIDC.Prompt,
 		pendingSessions:    decaymap.NewDecayMap[string, *pendingOIDCSession](time.Now(), pendingSessionMaxAge),
+		pendingLinks:       decaymap.NewDecayMap[string, *pendingOIDCLink](time.Now(), pendingLinkMaxAge),
 	}
 }
 
-const pendingSessionMaxAge = 10 * time.Minute
+const (
+	pendingSessionMaxAge = 10 * time.Minute
+	// pendingLinkMaxAge bounds how long the owner of a local account has to
+	// confirm that an OIDC identity may be linked to it.
+	pendingLinkMaxAge = 5 * time.Minute
+	// linkCookieName holds the one-time credential of a pending OIDC link. It is
+	// bound to the browser that completed the original OIDC login request.
+	linkCookieName = "gotify-oidc-link"
+)
 
 type pendingOIDCSession struct {
 	RedirectURI string
 	ClientName  string
 	CreatedAt   time.Time
 	Elevate     *pendingElevation
+}
+
+// pendingOIDCLink represents an OIDC identity that wants to be linked to an
+// existing local account. It is only created after the original OIDC login
+// callback was validated and is consumed by exactly one confirmation.
+type pendingOIDCLink struct {
+	OIDCID     string
+	UserID     uint
+	Username   string
+	ClientName string
+	// State is the state parameter of the OIDC login request this link
+	// originated from.
+	State      string
+	Admin      bool
+	ApplyAdmin bool
+	CreatedAt  time.Time
+}
+
+// linkTarget describes the local account an OIDC identity wants to be linked
+// to. It is returned during resolution instead of binding the account
+// immediately.
+type linkTarget struct {
+	OIDCID   string
+	UserID   uint
+	Username string
+	// Admin is the admin permission derived from the identity provider.
+	Admin bool
+	// ApplyAdmin indicates that group claims manage the admin permission, so
+	// Admin is applied once the link is confirmed.
+	ApplyAdmin bool
 }
 
 type pendingElevation struct {
@@ -104,6 +143,7 @@ type OIDCAPI struct {
 	LinkByUsername     bool
 	Prompt             []string
 	pendingSessions    *decaymap.DecayMap[string, *pendingOIDCSession]
+	pendingLinks       *decaymap.DecayMap[string, *pendingOIDCLink]
 }
 
 // swagger:operation GET /auth/oidc/login oidc oidcLogin
@@ -223,35 +263,79 @@ func (a *OIDCAPI) promptURLParams() []rp.URLParamOpt {
 //	        $ref: "#/definitions/Error"
 func (a *OIDCAPI) CallbackHandler() gin.HandlerFunc {
 	callback := func(w http.ResponseWriter, r *http.Request, tokens *oidc.Tokens[*oidc.IDTokenClaims], state string, provider rp.RelyingParty, info *oidc.UserInfo) {
-		user, status, err := a.resolveUser(tokens.IDTokenClaims, info)
-		if err != nil {
-			http.Error(w, err.Error(), status)
-			return
-		}
 		session, ok := a.popPendingSession(state)
 		if !ok {
 			http.Error(w, "unknown or expired state", http.StatusBadRequest)
 			return
 		}
 
+		user, link, status, err := a.resolveUser(tokens.IDTokenClaims, info)
+		if err != nil {
+			http.Error(w, err.Error(), status)
+			return
+		}
+
 		if session.Elevate != nil {
+			if link != nil {
+				// Elevation never links an account; it only works for an
+				// already bound identity.
+				http.Error(w, "OIDC identity is not linked to a local account", http.StatusForbidden)
+				return
+			}
 			a.handleElevationCallback(w, session.Elevate, user)
 			return
 		}
 
-		client, err := a.createClient(session.ClientName, user.ID)
-		if err != nil {
-			http.Error(w, fmt.Sprintf("failed to create client: %v", err), http.StatusInternalServerError)
+		if link != nil {
+			a.redirectToLinkConfirmation(w, link, state, session.ClientName)
 			return
 		}
-		auth.SetCookie(w, client.Token, auth.CookieMaxAge, a.SecureCookie)
-		// A reverse proxy may have already stripped a url prefix from the URL
-		// without us knowing, we have to make a relative redirect.
-		// We cannot use http.Redirect as this normalizes the Path with r.URL.
-		w.Header().Set("Location", "../../")
-		w.WriteHeader(http.StatusTemporaryRedirect)
+
+		a.completeLogin(w, session.ClientName, user.ID)
 	}
 	return gin.WrapF(rp.CodeExchangeHandler(rp.UserinfoCallback(callback), a.Provider))
+}
+
+// completeLogin creates the gotify client for the authenticated user and
+// establishes the session cookie.
+func (a *OIDCAPI) completeLogin(w http.ResponseWriter, clientName string, userID uint) {
+	client, err := a.createClient(clientName, userID)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("failed to create client: %v", err), http.StatusInternalServerError)
+		return
+	}
+	auth.SetCookie(w, client.Token, auth.CookieMaxAge, a.SecureCookie)
+	// A reverse proxy may have already stripped a url prefix from the URL
+	// without us knowing, we have to make a relative redirect.
+	// We cannot use http.Redirect as this normalizes the Path with r.URL.
+	w.Header().Set("Location", "../../")
+	w.WriteHeader(http.StatusTemporaryRedirect)
+}
+
+// redirectToLinkConfirmation records a pending link and redirects the browser
+// to the confirmation page. The pending link and its credential cookie are
+// bound to the OIDC login request (state) and the browser that started it.
+func (a *OIDCAPI) redirectToLinkConfirmation(w http.ResponseWriter, link *linkTarget, state, clientName string) {
+	token, err := generateLinkToken()
+	if err != nil {
+		http.Error(w, fmt.Sprintf("failed to generate link token: %v", err), http.StatusInternalServerError)
+		return
+	}
+	a.pendingLinks.Set(time.Now(), token, &pendingOIDCLink{
+		OIDCID:     link.OIDCID,
+		UserID:     link.UserID,
+		Username:   link.Username,
+		Admin:      link.Admin,
+		ApplyAdmin: link.ApplyAdmin,
+		ClientName: clientName,
+		State:      state,
+		CreatedAt:  time.Now(),
+	})
+	setLinkCookie(w, token, pendingLinkMaxAgeSeconds(), a.SecureCookie)
+	// The confirmation page reads the credential from the same-origin cookie.
+	// The state identifies the OIDC login request the link originated from.
+	w.Header().Set("Location", "../../#/oidc/link?state="+url.QueryEscape(state))
+	w.WriteHeader(http.StatusTemporaryRedirect)
 }
 
 func (a *OIDCAPI) handleElevationCallback(w http.ResponseWriter, elevate *pendingElevation, user *model.User) {
@@ -392,9 +476,13 @@ func (a *OIDCAPI) ExternalTokenHandler(ctx *gin.Context) {
 		ctx.AbortWithError(http.StatusInternalServerError, fmt.Errorf("failed to get user info: %w", err))
 		return
 	}
-	user, status, resolveErr := a.resolveUser(tokens.IDTokenClaims, info)
+	user, link, status, resolveErr := a.resolveUser(tokens.IDTokenClaims, info)
 	if resolveErr != nil {
 		ctx.AbortWithError(status, resolveErr)
+		return
+	}
+	if link != nil {
+		ctx.AbortWithError(http.StatusForbidden, fmt.Errorf("the user %s must confirm the OIDC link in a logged-in browser session", link.Username))
 		return
 	}
 	client, err := a.createClient(session.ClientName, user.ID)
@@ -408,6 +496,209 @@ func (a *OIDCAPI) ExternalTokenHandler(ctx *gin.Context) {
 	})
 }
 
+// swagger:operation GET /auth/oidc/link/info oidc oidcLinkInfo
+//
+// Describe a pending OIDC account link (browser).
+//
+// Returns the local account and OIDC identity a pending link refers to. The
+// caller must be logged in as the owner of the local account. The pending link
+// is identified by the one-time cookie set when the OIDC login callback was
+// processed.
+//
+//	---
+//	produces: [application/json]
+//	security: [clientTokenAuthorizationHeader: [], clientTokenHeader: [], clientTokenQuery: [], basicAuth: []]
+//	responses:
+//	  200:
+//	    description: Ok
+//	    schema:
+//	        $ref: "#/definitions/OIDCLinkInfo"
+//	  400:
+//	    description: Bad Request
+//	    schema:
+//	        $ref: "#/definitions/Error"
+//	  401:
+//	    description: Unauthorized
+//	    schema:
+//	        $ref: "#/definitions/Error"
+//	  403:
+//	    description: Forbidden
+//	    schema:
+//	        $ref: "#/definitions/Error"
+func (a *OIDCAPI) LinkInfoHandler(ctx *gin.Context) {
+	pending, ok := a.currentPendingLink(ctx)
+	if !ok {
+		ctx.AbortWithError(http.StatusBadRequest, errors.New("no pending OIDC link; restart the login"))
+		return
+	}
+	user, err := a.DB.GetUserByID(pending.UserID)
+	if err != nil {
+		ctx.AbortWithError(http.StatusInternalServerError, fmt.Errorf("database error: %w", err))
+		return
+	}
+	if user == nil {
+		ctx.AbortWithError(http.StatusBadRequest, errors.New("the local account no longer exists"))
+		return
+	}
+	ctx.JSON(http.StatusOK, &model.OIDCLinkInfo{
+		LocalUser: &model.UserExternal{ID: user.ID, Name: user.Name, Admin: user.Admin, CreatedAt: user.CreatedAt},
+		OIDCID:    pending.OIDCID,
+	})
+}
+
+// swagger:operation POST /auth/oidc/link/confirm oidc oidcLinkConfirm
+//
+// Confirm a pending OIDC account link (browser).
+//
+// Binds the OIDC identity of the pending link to the local account. The caller
+// must be logged in as the owner of the local account. The pending link may
+// only be confirmed once and expires shortly after the OIDC login.
+//
+//	---
+//	produces: [application/json]
+//	security: [clientTokenAuthorizationHeader: [], clientTokenHeader: [], clientTokenQuery: [], basicAuth: []]
+//	responses:
+//	  200:
+//	    description: Ok
+//	    schema:
+//	        $ref: "#/definitions/CurrentUser"
+//	  400:
+//	    description: Bad Request
+//	    schema:
+//	        $ref: "#/definitions/Error"
+//	  401:
+//	    description: Unauthorized
+//	    schema:
+//	        $ref: "#/definitions/Error"
+//	  403:
+//	    description: Forbidden
+//	    schema:
+//	        $ref: "#/definitions/Error"
+//	  409:
+//	    description: Conflict
+//	    schema:
+//	        $ref: "#/definitions/Error"
+func (a *OIDCAPI) ConfirmLinkHandler(ctx *gin.Context) {
+	pending, ok := a.takePendingLink(ctx)
+	if !ok {
+		ctx.AbortWithError(http.StatusBadRequest, errors.New("no pending OIDC link; restart the login"))
+		return
+	}
+	user, status, err := a.confirmLink(pending)
+	if err != nil {
+		ctx.AbortWithError(status, err)
+		return
+	}
+	// The confirmation itself is the login: create the session that the
+	// original OIDC login would have created.
+	client, err := a.createClient(pending.ClientName, user.ID)
+	if err != nil {
+		ctx.AbortWithError(http.StatusInternalServerError, fmt.Errorf("failed to create client: %w", err))
+		return
+	}
+	auth.SetCookie(ctx.Writer, client.Token, auth.CookieMaxAge, a.SecureCookie)
+	ctx.JSON(http.StatusOK, &model.CurrentUserExternal{
+		ID:            user.ID,
+		Name:          user.Name,
+		Admin:         user.Admin,
+		CreatedAt:     user.CreatedAt,
+		ClientID:      client.ID,
+		ElevatedUntil: client.ElevatedUntil,
+	})
+}
+
+// swagger:operation DELETE /auth/oidc/link oidc oidcLinkCancel
+//
+// Cancel a pending OIDC account link (browser).
+//
+// Discards the pending link and its one-time credential. The local account
+// remains unbound and the OIDC identity is not logged in.
+//
+//	---
+//	responses:
+//	  204:
+//	    description: No Content
+func (a *OIDCAPI) CancelLinkHandler(ctx *gin.Context) {
+	a.popLinkCookie(ctx)
+	ctx.Status(http.StatusNoContent)
+}
+
+func (a *OIDCAPI) currentPendingLink(ctx *gin.Context) (*pendingOIDCLink, bool) {
+	token, err := ctx.Cookie(linkCookieName)
+	if err != nil || token == "" {
+		return nil, false
+	}
+	pending, ok := a.pendingLinks.Get(token)
+	if !ok || time.Since(pending.CreatedAt) >= pendingLinkMaxAge {
+		return nil, false
+	}
+	// The pending link is bound to the browser session that completed the
+	// original OIDC login. A different browser never has this cookie.
+	if id := auth.TryGetUserID(ctx); id == nil || *id != pending.UserID {
+		return nil, false
+	}
+	// The credential belongs to the OIDC login request it was issued for. The
+	// state is echoed in the confirmation redirect and must match, so a stale
+	// confirmation cannot be used for a later login in the same browser.
+	if ctx.Query("state") != pending.State {
+		return nil, false
+	}
+	return pending, true
+}
+
+func (a *OIDCAPI) popLinkCookie(ctx *gin.Context) {
+	token, err := ctx.Cookie(linkCookieName)
+	if err != nil {
+		return
+	}
+	a.pendingLinks.Pop(token)
+	setLinkCookie(ctx.Writer, "", -1, a.SecureCookie)
+}
+
+// takePendingLink validates the pending link of the calling browser and
+// consumes it atomically, so a confirmation can only be performed once.
+func (a *OIDCAPI) takePendingLink(ctx *gin.Context) (*pendingOIDCLink, bool) {
+	pending, ok := a.currentPendingLink(ctx)
+	if !ok {
+		return nil, false
+	}
+	token, err := ctx.Cookie(linkCookieName)
+	if err != nil {
+		return nil, false
+	}
+	// Only the request that actually removes the entry may proceed.
+	stored, popped := a.pendingLinks.Pop(token)
+	if !popped || stored != pending {
+		return nil, false
+	}
+	setLinkCookie(ctx.Writer, "", -1, a.SecureCookie)
+	return pending, true
+}
+
+func generateLinkToken() (string, error) {
+	nonce := make([]byte, 32)
+	if _, err := rand.Read(nonce); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(nonce), nil
+}
+
+func pendingLinkMaxAgeSeconds() int {
+	return int(pendingLinkMaxAge / time.Second)
+}
+
+func setLinkCookie(w http.ResponseWriter, value string, maxAgeSeconds int, secure bool) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     linkCookieName,
+		Value:    value,
+		Path:     "/",
+		MaxAge:   maxAgeSeconds,
+		Secure:   secure,
+		HttpOnly: true, // The UI is served from the same origin and does not need to read it.
+		SameSite: http.SameSiteStrictMode,
+	})
+}
+
 func (a *OIDCAPI) generateState() (string, error) {
 	nonce := make([]byte, 20)
 	if _, err := rand.Read(nonce); err != nil {
@@ -416,72 +707,81 @@ func (a *OIDCAPI) generateState() (string, error) {
 	return hex.EncodeToString(nonce), nil
 }
 
-// resolveUser looks up, links, or creates the user bound to an OIDC identity.
+// resolveUser looks up, or proposes to link, the user bound to an OIDC identity.
 //
 //  1. Look up the user by OIDC id (<iss>#<sub>). If found, use it.
-//  2. Otherwise look up a user by the username claim. If one exists, link it to
-//     this OIDC identity, which requires GOTIFY_OIDC_LINK_BY_USERNAME and
-//     that the user is not already bound to a different identity.
+//  2. Otherwise look up a user by the username claim. If one exists, a link
+//     target is returned which requires GOTIFY_OIDC_LINK_BY_USERNAME and that
+//     the user is not already bound to a different identity. The account is
+//     NOT bound here; the owner of the local account has to confirm the link
+//     in an authenticated session (see ConfirmLinkHandler).
 //  3. Otherwise auto-register a new user, which requires GOTIFY_OIDC_AUTOREGISTER.
-func (a *OIDCAPI) resolveUser(idToken *oidc.IDTokenClaims, info *oidc.UserInfo) (*model.User, int, error) {
+//
+// Exactly one of user and link is non-nil when no error is returned.
+func (a *OIDCAPI) resolveUser(idToken *oidc.IDTokenClaims, info *oidc.UserInfo) (*model.User, *linkTarget, int, error) {
 	issuer := idToken.GetIssuer()
 	if issuer == "" {
-		return nil, http.StatusInternalServerError, errors.New("issuer claim was empty")
+		return nil, nil, http.StatusInternalServerError, errors.New("issuer claim was empty")
 	}
 	if _, err := url.Parse(issuer); err != nil {
-		return nil, http.StatusInternalServerError, fmt.Errorf("issuer url %q is not a valid url: %w", issuer, err)
+		return nil, nil, http.StatusInternalServerError, fmt.Errorf("issuer url %q is not a valid url: %w", issuer, err)
 	}
 	if strings.Contains(issuer, "#") {
-		return nil, http.StatusInternalServerError, fmt.Errorf("issuer url %q may not contain a fragment", issuer)
+		return nil, nil, http.StatusInternalServerError, fmt.Errorf("issuer url %q may not contain a fragment", issuer)
 	}
 	subject := info.GetSubject()
 	if subject == "" {
-		return nil, http.StatusInternalServerError, errors.New("subject claim was empty")
+		return nil, nil, http.StatusInternalServerError, errors.New("subject claim was empty")
 	}
 	oidcID := issuer + "#" + subject
 
 	user, err := a.DB.GetUserByOIDC(oidcID)
 	if err != nil {
-		return nil, http.StatusInternalServerError, fmt.Errorf("database error: %w", err)
+		return nil, nil, http.StatusInternalServerError, fmt.Errorf("database error: %w", err)
 	}
 
 	hasAdminGroup, status, err := a.resolvePermission(idToken.Claims, info.Claims)
 	if err != nil {
 		log.Err(err).Str("oidc_id", oidcID).Interface("idTokenClaims", idToken.Claims).Interface("userinfoClaims", info.Claims).Msg("OIDC: resolve permission")
-		return nil, status, err
+		return nil, nil, status, err
 	}
 
 	if user != nil {
 		if len(a.GroupsAdmin) > 0 && user.Admin != hasAdminGroup {
 			user.Admin = hasAdminGroup
 			if err := a.DB.UpdateUser(user); err != nil {
-				return nil, http.StatusInternalServerError, fmt.Errorf("database error: %w", err)
+				return nil, nil, http.StatusInternalServerError, fmt.Errorf("database error: %w", err)
 			}
 			log.Warn().Str("oidc_id", oidcID).Str("username", user.Name).Bool("admin", user.Admin).Msg("OIDC change permission")
 		}
-		return user, 0, nil
+		return user, nil, 0, nil
 	}
 
 	usernameRaw, ok := lookupClaim(a.UsernameClaim, idToken.Claims, info.Claims)
 	if !ok {
-		return nil, http.StatusInternalServerError, fmt.Errorf("username claim %q is missing", a.UsernameClaim)
+		return nil, nil, http.StatusInternalServerError, fmt.Errorf("username claim %q is missing", a.UsernameClaim)
 	}
 	username := fmt.Sprint(usernameRaw)
 	if username == "" || usernameRaw == nil {
-		return nil, http.StatusInternalServerError, errors.New("username claim was empty")
+		return nil, nil, http.StatusInternalServerError, errors.New("username claim was empty")
 	}
 
 	byUsername, err := a.DB.GetUserByName(username)
 	if err != nil {
-		return nil, http.StatusInternalServerError, fmt.Errorf("database error: %w", err)
+		return nil, nil, http.StatusInternalServerError, fmt.Errorf("database error: %w", err)
 	}
 	if byUsername != nil {
-		return a.linkExistingUser(byUsername, oidcID, hasAdminGroup)
+		link, status, err := a.linkTarget(byUsername, oidcID, hasAdminGroup)
+		return nil, link, status, err
 	}
-	return a.registerUser(username, oidcID, hasAdminGroup)
+	user, status, err = a.registerUser(username, oidcID, hasAdminGroup)
+	return user, nil, status, err
 }
 
-func (a *OIDCAPI) linkExistingUser(user *model.User, oidcID string, hasAdminGroup bool) (*model.User, int, error) {
+// linkTarget validates that the existing local account may be linked to the
+// given OIDC identity. It does not modify the account; the caller must obtain
+// confirmation from the account owner before calling confirmLink.
+func (a *OIDCAPI) linkTarget(user *model.User, oidcID string, hasAdminGroup bool) (*linkTarget, int, error) {
 	if !a.LinkByUsername {
 		log.Warn().Str("oidc_id", oidcID).Str("username", user.Name).Msgf("OIDC login rejected: a local user with the username already exists and %s is disabled", config.EnvOIDCLinkByUsername)
 		return nil, http.StatusForbidden, fmt.Errorf("a local user with the username %s already exists and linking by username is disabled", user.Name)
@@ -490,14 +790,49 @@ func (a *OIDCAPI) linkExistingUser(user *model.User, oidcID string, hasAdminGrou
 		log.Warn().Str("oidc_id", oidcID).Str("bound_oidc_id", *user.OIDCID).Str("username", user.Name).Msg("OIDC login rejected: the username is already bound to a different OIDC identity")
 		return nil, http.StatusForbidden, fmt.Errorf("the user %s is already bound to a different OIDC identity", user.Name)
 	}
-	user.OIDCID = &oidcID
-	if len(a.GroupsAdmin) > 0 {
-		user.Admin = hasAdminGroup
+	return &linkTarget{
+		OIDCID:     oidcID,
+		UserID:     user.ID,
+		Username:   user.Name,
+		Admin:      hasAdminGroup,
+		ApplyAdmin: len(a.GroupsAdmin) > 0,
+	}, 0, nil
+}
+
+// confirmLink binds the OIDC identity of a pending link to its local account.
+//
+// This is only called after the owner of the local account explicitly
+// confirmed the link in an authenticated session. The identity must still be
+// unbound and the local account must not have been bound in the meantime.
+func (a *OIDCAPI) confirmLink(pending *pendingOIDCLink) (*model.User, int, error) {
+	user, err := a.DB.GetUserByID(pending.UserID)
+	if err != nil {
+		return nil, http.StatusInternalServerError, fmt.Errorf("database error: %w", err)
+	}
+	if user == nil {
+		return nil, http.StatusBadRequest, errors.New("the local account no longer exists")
+	}
+	if user.OIDCID != nil && *user.OIDCID != pending.OIDCID {
+		return nil, http.StatusConflict, fmt.Errorf("the user %s is already bound to a different OIDC identity", user.Name)
+	}
+	// The identity may have been bound to a different account in the meantime.
+	bound, err := a.DB.GetUserByOIDC(pending.OIDCID)
+	if err != nil {
+		return nil, http.StatusInternalServerError, fmt.Errorf("database error: %w", err)
+	}
+	if bound != nil && bound.ID != user.ID {
+		return nil, http.StatusConflict, errors.New("the OIDC identity is already bound to a different account")
+	}
+	if user.OIDCID == nil {
+		user.SetOIDCID(pending.OIDCID)
+		if pending.ApplyAdmin {
+			user.Admin = pending.Admin
+		}
 	}
 	if err := a.DB.UpdateUser(user); err != nil {
 		return nil, http.StatusInternalServerError, fmt.Errorf("failed to bind user to OIDC identity: %w", err)
 	}
-	log.Warn().Str("oidc_id", oidcID).Str("username", user.Name).Bool("admin", user.Admin).Msg("OIDC link by username")
+	log.Warn().Str("oidc_id", pending.OIDCID).Str("username", user.Name).Bool("admin", user.Admin).Msg("OIDC link by username confirmed")
 	return user, 0, nil
 }
 

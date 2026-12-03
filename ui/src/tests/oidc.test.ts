@@ -38,8 +38,25 @@ const oidcError = async (page: Page): Promise<string> => {
     return page.evaluate(() => document.body.innerText);
 };
 
+const expectLinkConfirmation = async (page: Page, username: string): Promise<void> => {
+    await page.waitForFunction(() => document.location.hash.includes('/oidc/link'));
+    await waitForExists(page, selector.heading(), 'Confirm OIDC account link');
+    const body = await page.evaluate(() => document.body.innerText);
+    expect(body).toContain(username);
+};
+
+const expectLinkLoginRedirect = async (page: Page): Promise<void> => {
+    await page.waitForFunction(() => document.location.hash.includes('/login'));
+    await page.waitForFunction(() =>
+        decodeURIComponent(document.location.hash).includes('/oidc/link')
+    );
+};
+
+// clearSession logs out of gotify and removes all cookies for the origin,
+// including the pending OIDC link credential.
 const clearSession = async (browser: Browser): Promise<void> => {
-    await browser.deleteCookie(...(await browser.cookies()));
+    const client = await browser.target().createCDPSession();
+    await client.send('Network.clearBrowserCookies');
 };
 
 describe('OIDC login of an existing local user without link-by-username', () => {
@@ -80,9 +97,73 @@ describe('OIDC login of an existing local user with link-by-username', () => {
     });
     afterAll(async () => await gotify.close());
 
-    it('links the existing local user and logs in', async () => {
+    it('asks the account owner to confirm the link', async () => {
+        await loginWithOIDC(page, linkUser);
+        // Not logged in yet, so the page asks the owner to authenticate first.
+        await expectLinkLoginRedirect(page);
+    });
+
+    it('does not log in or bind the account before confirmation', async () => {
+        await auth.login(page, 'linkuser', 'localpass');
+        await expectLinkConfirmation(page, linkUser.username);
+        const current = await page.evaluate(() =>
+            fetch('current/user').then((resp) => resp.json())
+        );
+        // The local account is still unbound.
+        expect(current.oidcId ?? null).toBeNull();
+        // The OIDC login itself did not create a session: the client that
+        // logged in here is the local one, not the OIDC login.
+        expect(current.clientId).toBeGreaterThan(0);
+    });
+
+    it('links the existing local user after confirmation', async () => {
+        // The owner's session from the previous step confirms the link.
+        await page.click('#oidc-link-confirm');
+        await expectLoggedIn(page);
+        const current = await page.evaluate(() =>
+            fetch('current/user').then((resp) => resp.json())
+        );
+        expect(current.name).toBe(linkUser.username);
+    });
+
+    it('logs in the linked user via OIDC without asking again', async () => {
+        await auth.logout(page);
+        await page.goto(gotify.url);
         await loginWithOIDC(page, linkUser);
         await expectLoggedIn(page);
+    });
+});
+
+describe('OIDC link cancellation', () => {
+    let gotify: GotifyTest;
+    let page: Page;
+    beforeAll(async () => {
+        gotify = await newTest('', {
+            oidc: {autoRegister: true, linkByUsername: true, users: [linkUser]},
+        });
+        page = gotify.page;
+        await createLocalUser(gotify.url, linkUser.username, 'localpass');
+    });
+    afterAll(async () => await gotify.close());
+
+    it('cancels the pending link and does not bind the account', async () => {
+        await loginWithOIDC(page, linkUser);
+        await auth.login(page, 'linkuser', 'localpass');
+        await expectLinkConfirmation(page, linkUser.username);
+        await page.click('#oidc-link-cancel');
+        // The owner's local session is kept, but no OIDC session was created.
+        await expectLoggedIn(page);
+        await auth.logout(page);
+    });
+
+    it('still requires confirmation on the next OIDC login', async () => {
+        // The cancelled link's credential cookie is gone, so a new pending link
+        // is created and the account is still unbound.
+        await page.goto(gotify.url);
+        await loginWithOIDC(page, linkUser);
+        await expectLinkLoginRedirect(page);
+        await auth.login(page, 'linkuser', 'localpass');
+        await expectLinkConfirmation(page, linkUser.username);
     });
 });
 

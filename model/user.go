@@ -16,6 +16,11 @@ type User struct {
 	OIDCID *string `gorm:"column:oidc_id;type:text;uniqueIndex:uix_users_oidc_id,length:512"`
 }
 
+// SetOIDCID binds the user to the given OIDC identity.
+func (u *User) SetOIDCID(oidcID string) {
+	u.OIDCID = &oidcID
+}
+
 // UserExternal Model
 //
 // The User holds information about permission and other stuff.

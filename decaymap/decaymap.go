@@ -41,6 +41,19 @@ func (m *DecayMap[K, V]) Pop(key K) (V, bool) {
 	return res, ok
 }
 
+// Attempts to retrieve a value from the store without removing it, does not
+// guarantee the value is unexpired.
+func (m *DecayMap[K, V]) Get(key K) (V, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	res, ok := m.maps[0][key]
+	if ok {
+		return res, ok
+	}
+	res, ok = m.maps[1][key]
+	return res, ok
+}
+
 // Sets a value in the store, overwriting the existing value if exists.
 //
 // Inserting values in non monotonic order is a no op.

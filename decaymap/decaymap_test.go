@@ -39,3 +39,26 @@ func TestDecayMap(t *testing.T) {
 	_, ok = dm.Pop("13")
 	assert.False(t, ok)
 }
+
+func TestDecayMapGet(t *testing.T) {
+	epoch := time.Now()
+	dm := NewDecayMap[string, string](epoch, 10*time.Second)
+	dm.Set(epoch, "11", "value11")
+
+	value, ok := dm.Get("11")
+	assert.True(t, ok)
+	assert.Equal(t, "value11", value)
+	// Get does not remove the value.
+	value, ok = dm.Get("11")
+	assert.True(t, ok)
+	assert.Equal(t, "value11", value)
+
+	_, ok = dm.Get("12")
+	assert.False(t, ok)
+
+	value, ok = dm.Pop("11")
+	assert.True(t, ok)
+	assert.Equal(t, "value11", value)
+	_, ok = dm.Get("11")
+	assert.False(t, ok)
+}

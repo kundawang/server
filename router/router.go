@@ -136,6 +136,13 @@ func Create(db *database.GormDatabase, vInfo *model.VersionInfo, conf *config.Co
 		oidcGroup.POST("/external/authorize", oidcHandler.ExternalAuthorizeHandler)
 		oidcGroup.POST("/external/token", oidcHandler.ExternalTokenHandler)
 		oidcGroup.GET("/elevate", oidcHandler.ElevateHandler)
+		linkGroup := g.Group("/auth/oidc/link")
+		{
+			linkGroup.Use(authentication.RequireClient)
+			linkGroup.GET("/info", oidcHandler.LinkInfoHandler)
+			linkGroup.POST("/confirm", oidcHandler.ConfirmLinkHandler)
+			linkGroup.DELETE("", oidcHandler.CancelLinkHandler)
+		}
 	}
 
 	g.Match([]string{"GET", "HEAD"}, "/health", healthHandler.Health)

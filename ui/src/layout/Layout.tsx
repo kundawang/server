@@ -20,6 +20,7 @@ import Applications from '../application/Applications';
 import Clients from '../client/Clients';
 import Plugins from '../plugin/Plugins';
 import Login from '../user/Login';
+import OIDCLink from '../user/OIDCLink';
 import Messages from '../message/Messages';
 import Settings from '../user/Settings';
 import Users from '../user/Users';
@@ -124,6 +125,7 @@ const Layout = observer(() => {
                                 <main className={classes.content}>
                                     <Routes>
                                         <Route path="/login" element={<Login />} />
+                                        <Route path="/oidc/link" element={<OIDCLink />} />
                                         <Route path="/" element={authed(<Messages />)} />
                                         <Route
                                             path="/messages/:id"

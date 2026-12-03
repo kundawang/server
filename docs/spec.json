@@ -929,6 +929,133 @@
         }
       }
     },
+    "/auth/oidc/link": {
+      "delete": {
+        "description": "Discards the pending link and its one-time credential. The local account\nremains unbound and the OIDC identity is not logged in.",
+        "tags": [
+          "oidc"
+        ],
+        "summary": "Cancel a pending OIDC account link (browser).",
+        "operationId": "oidcLinkCancel",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        }
+      }
+    },
+    "/auth/oidc/link/confirm": {
+      "post": {
+        "security": [
+          {
+            "clientTokenAuthorizationHeader": []
+          },
+          {
+            "clientTokenHeader": []
+          },
+          {
+            "clientTokenQuery": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "description": "Binds the OIDC identity of the pending link to the local account. The caller\nmust be logged in as the owner of the local account. The pending link may\nonly be confirmed once and expires shortly after the OIDC login.",
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "oidc"
+        ],
+        "summary": "Confirm a pending OIDC account link (browser).",
+        "operationId": "oidcLinkConfirm",
+        "responses": {
+          "200": {
+            "description": "Ok",
+            "schema": {
+              "$ref": "#/definitions/CurrentUser"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
+    "/auth/oidc/link/info": {
+      "get": {
+        "security": [
+          {
+            "clientTokenAuthorizationHeader": []
+          },
+          {
+            "clientTokenHeader": []
+          },
+          {
+            "clientTokenQuery": []
+          },
+          {
+            "basicAuth": []
+          }
+        ],
+        "description": "Returns the local account and OIDC identity a pending link refers to. The\ncaller must be logged in as the owner of the local account. The pending link\nis identified by the one-time cookie set when the OIDC login callback was\nprocessed.",
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "oidc"
+        ],
+        "summary": "Describe a pending OIDC account link (browser).",
+        "operationId": "oidcLinkInfo",
+        "responses": {
+          "200": {
+            "description": "Ok",
+            "schema": {
+              "$ref": "#/definitions/OIDCLinkInfo"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
     "/auth/oidc/login": {
       "get": {
         "description": "Redirects the user to the OIDC provider's authorization endpoint.\nAfter authentication, the provider redirects back to the callback endpoint.",
@@ -3189,6 +3316,27 @@
         },
         "user": {
           "$ref": "#/definitions/User"
+        }
+      },
+      "x-go-package": "github.com/gotify/server/v3/model"
+    },
+    "OIDCLinkInfo": {
+      "description": "Describes the local account and OIDC identity of a pending account link.",
+      "type": "object",
+      "title": "OIDCLinkInfo Model",
+      "required": [
+        "localUser",
+        "oidcId"
+      ],
+      "properties": {
+        "localUser": {
+          "$ref": "#/definitions/User"
+        },
+        "oidcId": {
+          "description": "The OIDC identity that wants to be linked, formatted as \"\u003ciss\u003e#\u003csub\u003e\".",
+          "type": "string",
+          "x-go-name": "OIDCID",
+          "example": "https://idp.example.com#sub-1"
         }
       },
       "x-go-package": "github.com/gotify/server/v3/model"

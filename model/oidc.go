@@ -63,6 +63,23 @@ type OIDCExternalTokenRequest struct {
 	CodeVerifier string `json:"code_verifier" binding:"required"`
 }
 
+// OIDCLinkInfo Model
+//
+// Describes the local account and OIDC identity of a pending account link.
+//
+// swagger:model OIDCLinkInfo
+type OIDCLinkInfo struct {
+	// The local account the OIDC identity wants to be linked to.
+	//
+	// required: true
+	LocalUser *UserExternal `json:"localUser"`
+	// The OIDC identity that wants to be linked, formatted as "<iss>#<sub>".
+	//
+	// required: true
+	// example: https://idp.example.com#sub-1
+	OIDCID string `json:"oidcId"`
+}
+
 // OIDCExternalTokenResponse Model
 //
 // Returned after a successful token exchange.
